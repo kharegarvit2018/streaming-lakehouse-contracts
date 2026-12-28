@@ -1,0 +1,36 @@
+# Byte-compiled / caches
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Packaging / build
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+
+# Testing & coverage
+.pytest_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# Local lakehouse & DuckDB runtime state
+warehouse/
+.lakectl/
+*.duckdb
+*.duckdb.wal
+dbt/target/
+dbt/logs/
+
+# OS & editor metadata
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

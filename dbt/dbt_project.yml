@@ -1,0 +1,38 @@
+name: 'aegispay_lakehouse'
+version: '1.0.0'
+config-version: 2
+
+profile: 'aegispay_lakehouse'
+
+model-paths: ["models"]
+analysis-paths: ["analyses"]
+test-paths: ["tests"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+snapshot-paths: ["snapshots"]
+
+clean-targets:
+  - "target"
+  - "dbt_packages"
+
+vars:
+  reporting_currency: 'USD'
+  default_mdr_bps: 150
+  default_reserve_bps: 100
+  psd3_safeguarding_floor_ratio: 1.00
+
+snapshots:
+  aegispay_lakehouse:
+    +target_schema: snapshots
+
+models:
+  aegispay_lakehouse:
+    staging:
+      +materialized: view
+      +schema: silver_staging
+    intermediate:
+      +materialized: ephemeral
+      +schema: silver_int
+    marts:
+      +materialized: table
+      +schema: gold

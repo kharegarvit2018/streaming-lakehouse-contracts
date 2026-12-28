@@ -1,0 +1,153 @@
+version: 2
+
+sources:
+  - name: aegispay_bronze
+    description: "Immutable append-only Apache Iceberg v2 Bronze tables written by the Redpanda/Kafka contract gate."
+    schema: bronze
+    freshness:
+      warn_after: { count: 5, period: minute }
+      error_after: { count: 15, period: minute }
+    loaded_at_field: ingested_at
+    tables:
+      - name: payments_raw
+        description: "Tokenized raw payment envelopes prior to 120s watermark deduplication."
+        columns:
+          - name: event_id
+            description: "Unique upstream broker envelope identifier."
+            tests:
+              - not_null
+          - name: payment_id
+            description: "Idempotency clearing key across at-least-once broker replays."
+            tests:
+              - not_null
+          - name: merchant_id
+            description: "Acquiring merchant identifier."
+            tests:
+              - not_null
+          - name: currency
+            description: "ISO-4217 3-letter transaction currency."
+            tests:
+              - not_null
+              - accepted_values:
+                  values: ['AED', 'INR', 'EUR', 'GBP', 'USD', 'SGD']
+          - name: amount_minor
+            description: "Transaction gross amount in integer minor units (cents/fils/paise)."
+            tests:
+              - not_null
+          - name: is_late_straggler
+            description: "True if event arrived >120s behind watermark W(t) and was routed to quarantine."
+          - name: event_ts
+            description: "Producer event timestamp (UTC)."
+            tests:
+              - not_null
+          - name: ingested_at
+            description: "Lakehouse ingestion timestamp (UTC)."
+            tests:
+              - not_null
+
+  - name: aegispay_silver
+    description: "Contract-validated, watermark-deduplicated Apache Iceberg v2 Silver tables."
+    schema: silver
+    freshness:
+      warn_after: { count: 5, period: minute }
+      error_after: { count: 15, period: minute }
+    loaded_at_field: ingested_at
+    tables:
+      - name: cleared_payments
+        description: "Deduplicated Silver payment events surviving the 120s watermark engine."
+        columns:
+          - name: payment_id
+            description: "Deduplicated primary payment identifier."
+            tests:
+              - not_null
+              - unique
+          - name: event_id
+            description: "Winning broker event identifier."
+            tests:
+              - not_null
+          - name: merchant_id
+            description: "Merchant identifier."
+            tests:
+              - not_null
+          - name: payer_account_hash
+            description: "HMAC-SHA256 tokenized payer account / card PAN surrogate."
+            tests:
+              - not_null
+          - name: corridor
+            description: "Cross-border clearing corridor (e.g., AED-INR, EUR-GBP, SGD-INR)."
+            tests:
+              - not_null
+          - name: currency
+            description: "Originating ISO-4217 currency."
+            tests:
+              - not_null
+              - accepted_values:
+                  values: ['AED', 'INR', 'EUR', 'GBP', 'USD', 'SGD']
+          - name: settlement_currency
+            description: "Target clearing ISO-4217 currency."
+            tests:
+              - not_null
+          - name: amount_minor
+            description: "Positive integer minor-unit gross amount."
+            tests:
+              - not_null
+          - name: status
+            description: "Clearing lifecycle state."
+            tests:
+              - not_null
+              - accepted_values:
+                  values: ['CLEARED', 'SETTLED', 'PENDING_CLEARING', 'DECLINED']
+          - name: payment_rail
+            description: "Clearing rail (SEPA_INST, CBUAE_IPP, UPI_GLOBAL, FAST_SG, FPS_UK, CARD_NETWORK)."
+            tests:
+              - not_null
+          - name: fraud_score
+            description: "Real-time ingress risk score in [0.0, 1.0]."
+          - name: event_ts
+            description: "Event creation timestamp (UTC)."
+            tests:
+              - not_null
+          - name: ingested_at
+            description: "Silver commit timestamp (UTC)."
+            tests:
+              - not_null
+
+      - name: merchants_changelog
+        description: "CDC stream of merchant KYB risk tier and MDR fee basis-point updates."
+        loaded_at_field: updated_at
+        columns:
+          - name: merchant_id
+            tests:
+              - not_null
+          - name: risk_tier
+            tests:
+              - not_null
+              - accepted_values:
+                  values: ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']
+          - name: mdr_bps
+            tests:
+              - not_null
+          - name: updated_at
+            tests:
+              - not_null
+
+      - name: fx_rates_ticks
+        description: "Interbank FX mid-rate ticks quoted against USD for multi-currency treasury valuation."
+        loaded_at_field: effective_ts
+        columns:
+          - name: rate_id
+            tests:
+              - not_null
+              - unique
+          - name: base_currency
+            tests:
+              - not_null
+          - name: quote_currency
+            tests:
+              - not_null
+          - name: mid_rate
+            tests:
+              - not_null
+          - name: effective_ts
+            tests:
+              - not_null

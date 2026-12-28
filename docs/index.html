@@ -1,0 +1,577 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Streaming Payments Lakehouse &amp; Data Contracts — Architecture, HLD &amp; LLD</title>
+<meta name="description" content="Real-time payments streaming lakehouse with BACKWARD schema contracts, 120s event-time watermarks, Iceberg-style v2 (PyArrow) snapshots/compaction, bitemporal dbt SCD Type-2 regulatory marts, sqlglot Snowflake/Databricks/BigQuery parity &amp; Terraform reference modules IaC.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Streaming Payments Lakehouse &amp; Data Contracts — Kafka, Iceberg v2, dbt SCD2 &amp; Terraform">
+<meta property="og:description" content="12/12 chaos invariants, 0-cent drift across 6 currencies, 0 duplicate settlements under 5% broker replay, 3/3 warehouse dialects &amp; 99.6% test coverage.">
+<meta property="og:url" content="https://kharegarvit2018.github.io/streaming-lakehouse-contracts/">
+<meta property="og:image" content="https://kharegarvit2018.github.io/streaming-lakehouse-contracts/og-preview.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="628">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://kharegarvit2018.github.io/streaming-lakehouse-contracts/og-preview.png">
+<style>
+  :root {
+    --bg: #f8fafc;
+    --paper: #ffffff;
+    --ink: #0f172a;
+    --muted: #475569;
+    --line: #cbd5e1;
+    --line-soft: #e2e8f0;
+    --brand: #0f766e;
+    --brand-dark: #115e59;
+    --brand-soft: #f0fdfa;
+    --blue: #1d4ed8;
+    --blue-soft: #eff6ff;
+    --warn: #b45309;
+    --warn-soft: #fffbeb;
+    --danger: #b91c1c;
+    --danger-soft: #fef2f2;
+    --code-bg: #0f172a;
+    --code-ink: #f8fafc;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    font: 15px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    color: var(--ink);
+    background: var(--bg);
+  }
+  a { color: var(--brand-dark); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  a:focus-visible, button:focus-visible {
+    outline: 3px solid #eab308;
+    outline-offset: 2px;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 0 18px; }
+  header {
+    background: #0b2429;
+    color: #fff;
+    padding: 28px 0 22px;
+    border-bottom: 4px solid #14b8a6;
+  }
+  .eyebrow {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color: #5eead4;
+    margin: 0 0 6px;
+  }
+  header h1 {
+    font-size: clamp(21px, 3.5vw, 31px);
+    line-height: 1.22;
+    margin: 0 0 8px;
+  }
+  header p.lead {
+    margin: 0 0 14px;
+    color: #cbd5e1;
+    max-width: 880px;
+    font-size: 15px;
+  }
+  .meta-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 18px;
+    font-size: 13px;
+    color: #e2e8f0;
+    padding-top: 10px;
+    border-top: 1px solid #1e4249;
+  }
+  .meta-strip strong { color: #5eead4; font-variant-numeric: tabular-nums; }
+  .doc-links {
+    margin-top: 12px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .doc-links a {
+    background: #133840;
+    color: #e2e8f0;
+    border: 1px solid #235763;
+    border-radius: 6px;
+    padding: 5px 11px;
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .doc-links a:hover { background: #1a4b56; text-decoration: none; }
+  .tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 20px 0 18px;
+    border-bottom: 1px solid var(--line);
+    padding-bottom: 10px;
+  }
+  .tabs button {
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    background: var(--paper);
+    color: var(--muted);
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    padding: 7px 14px;
+    cursor: pointer;
+  }
+  .tabs button[aria-selected="true"] {
+    background: var(--brand);
+    color: #fff;
+    border-color: var(--brand);
+  }
+  .panel { display: none; }
+  .panel.active { display: block; }
+  .card {
+    background: var(--paper);
+    border: 1px solid var(--line-soft);
+    border-radius: 10px;
+    padding: 18px 20px;
+    margin: 0 0 18px;
+    box-shadow: 0 1px 2px rgba(15,23,42,.04);
+  }
+  h2 { font-size: 19px; margin: 0 0 6px; color: var(--ink); }
+  h3 { font-size: 16px; margin: 14px 0 6px; color: var(--ink); }
+  p.sub { margin: 0 0 14px; color: var(--muted); font-size: 14px; }
+  .svg-box {
+    width: 100%;
+    overflow-x: auto;
+    background: #ffffff;
+    border: 1px solid var(--line-soft);
+    border-radius: 8px;
+    padding: 8px;
+  }
+  .svg-box svg {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13.5px;
+  }
+  th, td {
+    text-align: left;
+    padding: 9px 10px;
+    border-bottom: 1px solid var(--line-soft);
+    vertical-align: top;
+  }
+  th {
+    background: #f1f5f9;
+    font-weight: 600;
+    color: #1e293b;
+  }
+  .badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 600;
+    background: var(--brand-soft);
+    color: var(--brand-dark);
+    border: 1px solid #99f6e4;
+  }
+  pre {
+    background: var(--code-bg);
+    color: var(--code-ink);
+    padding: 13px 15px;
+    border-radius: 8px;
+    font: 12.5px/1.55 ui-monospace, SFMono-Regular, Consolas, monospace;
+    overflow-x: auto;
+    margin: 8px 0 12px;
+  }
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 14px;
+  }
+  footer {
+    margin: 28px 0 36px;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+    font-size: 13px;
+    color: var(--muted);
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <p class="eyebrow">AegisPay Reference Architecture · Streaming, Open Lakehouse &amp; Data Contracts</p>
+    <h1>Streaming Payments Lakehouse, Data Contracts &amp; dbt SCD2 Marts</h1>
+    <p class="lead">Closes the production seam between at-least-once Kafka-style event streams, producer schema contracts, <code>120s</code> event-time watermarks, Iceberg-style v2 (PyArrow) tables, bitemporal <code>dbt</code> SCD Type-2 joins, and multi-cloud SQL/Terraform parity.</p>
+    <div class="meta-strip">
+      <span>Chaos Gate: <strong>12 / 12 PASS</strong></span>
+      <span>6-Currency Cent Drift: <strong>0 minor units</strong></span>
+      <span>5% Replay Duplicates: <strong>0 double-settled</strong></span>
+      <span>SQL Dialects: <strong>Snowflake · Databricks · BigQuery (3/3)</strong></span>
+      <span>Hermetic Pytest: <strong>99.6% coverage</strong></span>
+    </div>
+    <nav class="doc-links" aria-label="Repository documents">
+      <a href="https://github.com/kharegarvit2018/streaming-lakehouse-contracts">GitHub Repository</a>
+      <a href="./HLD.md">High-Level Design (HLD.md)</a>
+      <a href="./LLD.md">Low-Level Design (LLD.md)</a>
+      <a href="./ADR.md">6 Architecture Decisions (ADR.md)</a>
+      <a href="./TOPICS.md">24-Topic Cloud Rosetta (TOPICS.md)</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="tabs" role="tablist" aria-label="Architecture sections">
+    <button role="tab" id="tab-arch" aria-controls="panel-arch" aria-selected="true">1. Zoned Architecture SVGs (3)</button>
+    <button role="tab" id="tab-evals" aria-controls="panel-evals" aria-selected="false">2. 12 Chaos Invariants (S-01..S-12)</button>
+    <button role="tab" id="tab-clouds" aria-controls="panel-clouds" aria-selected="false">3. AWS vs Databricks vs GCP Mapping</button>
+    <button role="tab" id="tab-sql" aria-controls="panel-sql" aria-selected="false">4. Bitemporal SCD2 &amp; Transpiled SQL</button>
+  </div>
+
+  <section id="panel-arch" class="panel active" role="tabpanel" aria-labelledby="tab-arch">
+    <div class="card">
+      <h2>Diagram 1 — End-to-End 5-Zone Streaming Lakehouse &amp; Contract Architecture</h2>
+      <p class="sub">Strict Left-to-Right data flow across five explicit trust &amp; processing zones, anchored by a cross-cutting reconciliation, observability, and Terraform IaC substrate.</p>
+      <div class="svg-box">
+        <svg viewBox="0 0 1120 430" role="img" aria-label="5-zone left-to-right streaming lakehouse architecture diagram">
+          <defs>
+            <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155"/>
+            </marker>
+            <marker id="arrRed" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#b91c1c"/>
+            </marker>
+          </defs>
+
+          <!-- Zone 1 -->
+          <rect x="14" y="16" width="196" height="314" rx="10" fill="#f0fdfa" stroke="#14b8a6" stroke-width="1.6"/>
+          <rect x="14" y="16" width="196" height="30" rx="10" fill="#0f766e"/>
+          <text x="112" y="36" text-anchor="middle" fill="#ffffff" font-size="11.5" font-weight="700">ZONE 1 · SOURCES (SEED=42)</text>
+          <rect x="28" y="60" width="168" height="86" rx="7" fill="#ffffff" stroke="#99f6e4"/>
+          <text x="40" y="80" fill="#0f172a" font-size="12" font-weight="700">ISO 20022 &amp; Card Gen</text>
+          <text x="40" y="98" fill="#475569" font-size="11">• 6 CCYs (integer minor units)</text>
+          <text x="40" y="114" fill="#475569" font-size="11">• 8% jitter · 2% &gt;120s late</text>
+          <text x="40" y="130" fill="#475569" font-size="11">• 5% replays · 1% poison</text>
+          <rect x="28" y="162" width="168" height="74" rx="7" fill="#ffffff" stroke="#99f6e4"/>
+          <text x="40" y="182" fill="#0f172a" font-size="12" font-weight="700">Merchant Risk CDC</text>
+          <text x="40" y="200" fill="#475569" font-size="11">• 40 global merchants</text>
+          <text x="40" y="216" fill="#475569" font-size="11">• 12 mid-day tier/MDR shifts</text>
+          <rect x="28" y="250" width="168" height="64" rx="7" fill="#ffffff" stroke="#99f6e4"/>
+          <text x="40" y="270" fill="#0f172a" font-size="12" font-weight="700">Daily FX Rates</text>
+          <text x="40" y="288" fill="#475569" font-size="11">• AED/INR/EUR/GBP/SGD→USD</text>
+          <text x="40" y="304" fill="#475569" font-size="11">• As-of rate_date &lt;= event_ts</text>
+
+          <!-- Zone 2 -->
+          <rect x="236" y="16" width="204" height="314" rx="10" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.6"/>
+          <rect x="236" y="16" width="204" height="30" rx="10" fill="#1d4ed8"/>
+          <text x="338" y="36" text-anchor="middle" fill="#ffffff" font-size="11.5" font-weight="700">ZONE 2 · CONTRACT &amp; INGRESS</text>
+          <rect x="250" y="60" width="176" height="76" rx="7" fill="#ffffff" stroke="#93c5fd"/>
+          <text x="262" y="80" fill="#0f172a" font-size="12" font-weight="700">In-Process Offset Log</text>
+          <text x="262" y="98" fill="#475569" font-size="11">• 4 partitions (SHA256 key)</text>
+          <text x="262" y="114" fill="#475569" font-size="11">• At-least-once offset replay</text>
+          <rect x="250" y="148" width="176" height="84" rx="7" fill="#ffffff" stroke="#93c5fd"/>
+          <text x="262" y="168" fill="#0f172a" font-size="12" font-weight="700">Schema Contract Gate</text>
+          <text x="262" y="186" fill="#475569" font-size="11">• BACKWARD v1→v2 check</text>
+          <text x="262" y="202" fill="#475569" font-size="11">• HMAC-SHA256 PAN tok_*</text>
+          <text x="262" y="218" fill="#475569" font-size="11">• Blocks v3 breaking rename</text>
+          <rect x="250" y="246" width="176" height="70" rx="7" fill="#fef2f2" stroke="#fca5a5"/>
+          <text x="262" y="266" fill="#991b1b" font-size="12" font-weight="700">DLQ Quarantine</text>
+          <text x="262" y="284" fill="#7f1d1d" font-size="11">• bronze.dlq_quarantine</text>
+          <text x="262" y="300" fill="#7f1d1d" font-size="11">• Poison + &gt;120s stragglers</text>
+
+          <!-- Zone 3 -->
+          <rect x="466" y="16" width="204" height="314" rx="10" fill="#eef2ff" stroke="#6366f1" stroke-width="1.6"/>
+          <rect x="466" y="16" width="204" height="30" rx="10" fill="#4338ca"/>
+          <text x="568" y="36" text-anchor="middle" fill="#ffffff" font-size="11.5" font-weight="700">ZONE 3 · STREAM COMPUTE</text>
+          <rect x="480" y="60" width="176" height="106" rx="7" fill="#ffffff" stroke="#a5b4fc"/>
+          <text x="492" y="80" fill="#0f172a" font-size="12" font-weight="700">Watermark Engine (120s)</text>
+          <text x="492" y="98" fill="#475569" font-size="11">• W(t) = max(event_ts) − 120s</text>
+          <text x="492" y="114" fill="#475569" font-size="11">• 1m tumbling &amp; 5m velocity</text>
+          <text x="492" y="130" fill="#475569" font-size="11">• Bounded payment_id dedup</text>
+          <text x="492" y="146" fill="#475569" font-size="11">• State TTL eviction</text>
+          <rect x="480" y="182" width="176" height="132" rx="7" fill="#ffffff" stroke="#a5b4fc"/>
+          <text x="492" y="202" fill="#0f172a" font-size="12" font-weight="700">Dual Execution Adapter</text>
+          <text x="492" y="222" fill="#475569" font-size="11">1. Hermetic Python Core</text>
+          <text x="492" y="238" fill="#475569" font-size="11">   (&lt;6s CI, zero JVM cost)</text>
+          <text x="492" y="258" fill="#475569" font-size="11">2. PySpark Structured Stream</text>
+          <text x="492" y="274" fill="#475569" font-size="11">   withWatermark + MERGE</text>
+          <text x="492" y="294" fill="#4338ca" font-size="11" font-weight="600">0 duplicate settlements</text>
+
+          <!-- Zone 4 -->
+          <rect x="696" y="16" width="196" height="314" rx="10" fill="#ecfdf5" stroke="#10b981" stroke-width="1.6"/>
+          <rect x="696" y="16" width="196" height="30" rx="10" fill="#047857"/>
+          <text x="794" y="36" text-anchor="middle" fill="#ffffff" font-size="11.5" font-weight="700">ZONE 4 · ICEBERG v2</text>
+          <rect x="710" y="60" width="168" height="80" rx="7" fill="#ffffff" stroke="#6ee7b7"/>
+          <text x="722" y="80" fill="#0f172a" font-size="12" font-weight="700">Bronze Iceberg v2</text>
+          <text x="722" y="98" fill="#475569" font-size="11">• Append Parquet + manifests</text>
+          <text x="722" y="114" fill="#475569" font-size="11">• Audit &amp; replay ledger</text>
+          <rect x="710" y="154" width="168" height="160" rx="7" fill="#ffffff" stroke="#6ee7b7"/>
+          <text x="722" y="174" fill="#0f172a" font-size="12" font-weight="700">Silver Cleared Iceberg</text>
+          <text x="722" y="194" fill="#475569" font-size="11">• ACID MERGE on payment_id</text>
+          <text x="722" y="212" fill="#475569" font-size="11">• Zero-rewrite v1→v2 schema</text>
+          <text x="722" y="230" fill="#475569" font-size="11">• AS OF snapshot time-travel</text>
+          <text x="722" y="248" fill="#475569" font-size="11">• Bin-pack file compaction</text>
+          <text x="722" y="272" fill="#047857" font-size="11" font-weight="600">format-version: 2 JSON</text>
+
+          <!-- Zone 5 -->
+          <rect x="918" y="16" width="188" height="314" rx="10" fill="#fff7ed" stroke="#f97316" stroke-width="1.6"/>
+          <rect x="918" y="16" width="188" height="30" rx="10" fill="#c2410c"/>
+          <text x="1012" y="36" text-anchor="middle" fill="#ffffff" font-size="11.5" font-weight="700">ZONE 5 · dbt &amp; SQLGLOT</text>
+          <rect x="932" y="60" width="160" height="132" rx="7" fill="#ffffff" stroke="#fdba74"/>
+          <text x="942" y="80" fill="#0f172a" font-size="12" font-weight="700">Gold Kimball Star Marts</text>
+          <text x="942" y="98" fill="#475569" font-size="11">• dim_merchant_scd2</text>
+          <text x="942" y="114" fill="#475569" font-size="11">• int_payments_pit_enriched</text>
+          <text x="942" y="130" fill="#475569" font-size="11">• fct_clearing_settlements</text>
+          <text x="942" y="146" fill="#475569" font-size="11">• fct_fraud_velocity_1m</text>
+          <text x="942" y="162" fill="#475569" font-size="11">• mart_psd3_liquidity</text>
+          <rect x="932" y="206" width="160" height="108" rx="7" fill="#ffffff" stroke="#fdba74"/>
+          <text x="942" y="226" fill="#0f172a" font-size="12" font-weight="700">Multi-Dialect AST Gate</text>
+          <text x="942" y="246" fill="#475569" font-size="11">• Snowflake SQL</text>
+          <text x="942" y="262" fill="#475569" font-size="11">• Databricks Spark SQL</text>
+          <text x="942" y="278" fill="#475569" font-size="11">• Google BigQuery SQL</text>
+          <text x="942" y="298" fill="#c2410c" font-size="11" font-weight="600">3 / 3 ASTs verified</text>
+
+          <!-- Orthogonal Directional Connectors -->
+          <line x1="196" y1="100" x2="248" y2="100" stroke="#334155" stroke-width="2" marker-end="url(#arr)"/>
+          <line x1="338" y1="136" x2="338" y2="146" stroke="#334155" stroke-width="2" marker-end="url(#arr)"/>
+          <line x1="338" y1="232" x2="338" y2="244" stroke="#b91c1c" stroke-width="1.8" marker-end="url(#arrRed)"/>
+          <line x1="426" y1="186" x2="454" y2="186" stroke="#334155" stroke-width="2"/>
+          <line x1="454" y1="186" x2="454" y2="112" stroke="#334155" stroke-width="2"/>
+          <line x1="454" y1="112" x2="478" y2="112" stroke="#334155" stroke-width="2" marker-end="url(#arr)"/>
+          <line x1="520" y1="166" x2="520" y2="174" stroke="#b91c1c" stroke-width="1.6"/>
+          <path d="M 480 154 L 458 154 L 458 282 L 428 282" fill="none" stroke="#b91c1c" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arrRed)"/>
+          <line x1="656" y1="112" x2="708" y2="112" stroke="#334155" stroke-width="2" marker-end="url(#arr)"/>
+          <line x1="656" y1="224" x2="708" y2="224" stroke="#334155" stroke-width="2" marker-end="url(#arr)"/>
+          <line x1="878" y1="224" x2="904" y2="224" stroke="#334155" stroke-width="2"/>
+          <line x1="904" y1="224" x2="904" y2="124" stroke="#334155" stroke-width="2"/>
+          <line x1="904" y1="124" x2="930" y2="124" stroke="#334155" stroke-width="2" marker-end="url(#arr)"/>
+          <line x1="1012" y1="192" x2="1012" y2="204" stroke="#334155" stroke-width="2" marker-end="url(#arr)"/>
+
+          <!-- Bottom Substrate Band -->
+          <rect x="14" y="346" width="1092" height="68" rx="10" fill="#0f172a" stroke="#14b8a6" stroke-width="1.6"/>
+          <text x="32" y="369" fill="#5eead4" font-size="11.5" font-weight="700">CROSS-CUTTING PLATFORM SUBSTRATE</text>
+          <text x="32" y="394" fill="#e2e8f0" font-size="12">1. Zero-Cent Conservation: Bronze == Silver + ReplayDups + DLQ == Gold (6 Currencies)</text>
+          <text x="545" y="394" fill="#e2e8f0" font-size="12">2. JSON Latency Telemetry · 3. Terraform IaC: AWS (MSK/S3/Glue) &amp; Databricks UC</text>
+        </svg>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Diagram 2 — Event-Time Watermark (<code>W(t) = max(ts) − 120s</code>), Jitter Absorption &amp; Late-Straggler DLQ</h2>
+      <p class="sub">Demonstrates why processing-time cutoffs corrupt financial velocity windows and how bounded <code>120s</code> watermarks admit out-of-order jitter while protecting closed windows from late stragglers and duplicate replays.</p>
+      <div class="svg-box">
+        <svg viewBox="0 0 1120 265" role="img" aria-label="Event-time watermark and late arrival routing timeline">
+          <rect x="14" y="14" width="1092" height="236" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+          <line x1="60" y1="92" x2="1060" y2="92" stroke="#334155" stroke-width="2.5"/>
+          <text x="60" y="42" fill="#0f172a" font-size="13" font-weight="700">Event-Time Axis · Current Max Observed Event = 10:05:00Z  ⇒  Active Watermark W(t) = 10:03:00Z (120s Bounded Lateness)</text>
+
+          <!-- Closed Window -->
+          <rect x="70" y="64" width="270" height="56" rx="7" fill="#fee2e2" stroke="#ef4444" stroke-width="1.5"/>
+          <text x="205" y="86" text-anchor="middle" fill="#991b1b" font-size="12" font-weight="700">CLOSED IMMUTABLE (&lt; 10:03:00Z)</text>
+          <text x="205" y="106" text-anchor="middle" fill="#7f1d1d" font-size="11">Emitted to Silver · Never Mutated</text>
+
+          <!-- Watermark Boundary -->
+          <line x1="365" y1="54" x2="365" y2="232" stroke="#dc2626" stroke-width="2.5" stroke-dasharray="6 4"/>
+          <text x="365" y="244" text-anchor="middle" fill="#dc2626" font-size="11.5" font-weight="700">WATERMARK = 10:03:00Z</text>
+
+          <!-- Open Mutable Windows -->
+          <rect x="390" y="64" width="310" height="56" rx="7" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+          <text x="545" y="86" text-anchor="middle" fill="#1e40af" font-size="12" font-weight="700">OPEN JITTER WINDOW (10:03–10:04Z)</text>
+          <text x="545" y="106" text-anchor="middle" fill="#1e3a8a" font-size="11">Accepts Out-of-Order Events (&lt;= 120s late)</text>
+
+          <rect x="725" y="64" width="310" height="56" rx="7" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+          <text x="880" y="86" text-anchor="middle" fill="#166534" font-size="12" font-weight="700">LEADING WINDOW (10:04–10:05Z)</text>
+          <text x="880" y="106" text-anchor="middle" fill="#14532d" font-size="11">In-Order Stream + payment_id Dedup Set</text>
+
+          <!-- Outcome Boxes -->
+          <rect x="70" y="150" width="270" height="68" rx="7" fill="#ffffff" stroke="#fca5a5"/>
+          <text x="84" y="172" fill="#b91c1c" font-size="12" font-weight="700">Straggler (ts=10:01:40Z, 200s late)</text>
+          <text x="84" y="191" fill="#475569" font-size="11">→ Routed to bronze.dlq_quarantine</text>
+          <text x="84" y="207" fill="#475569" font-size="11">→ Reason: LATE_BEYOND_WATERMARK</text>
+
+          <rect x="390" y="150" width="310" height="68" rx="7" fill="#ffffff" stroke="#93c5fd"/>
+          <text x="404" y="172" fill="#1d4ed8" font-size="12" font-weight="700">Out-of-Order Packet (ts=10:03:22Z, 98s late)</text>
+          <text x="404" y="191" fill="#475569" font-size="11">→ Placed in true 10:03–10:04 event window</text>
+          <text x="404" y="207" fill="#475569" font-size="11">→ 100% accurate 1m/5m velocity count</text>
+
+          <rect x="725" y="150" width="310" height="68" rx="7" fill="#ffffff" stroke="#86efac"/>
+          <text x="739" y="172" fill="#15803d" font-size="12" font-weight="700">5% Broker Replay (same payment_id)</text>
+          <text x="739" y="191" fill="#475569" font-size="11">→ Caught by bounded idempotency ledger</text>
+          <text x="739" y="207" fill="#475569" font-size="11">→ 0 duplicate rows in Silver &amp; Gold</text>
+        </svg>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Diagram 3 — Iceberg-style v2 (PyArrow) Snapshot Lineage + Bitemporal <code>dbt</code> SCD Type-2 Point-in-Time Join</h2>
+      <p class="sub">Left: metadata-only schema evolution and bin-pack compaction preserving <code>AS OF</code> time-travel. Right: point-in-time merchant risk &amp; fee attribution preventing retroactive historical distortion.</p>
+      <div class="svg-box">
+        <svg viewBox="0 0 1120 270" role="img" aria-label="Iceberg v2 snapshot tree and bitemporal SCD2 point in time join">
+          <rect x="14" y="14" width="530" height="240" rx="10" fill="#ecfdf5" stroke="#10b981"/>
+          <text x="32" y="40" fill="#065f46" font-size="13" font-weight="700">Part A · Iceberg-style v2 (PyArrow) Snapshot Isolation &amp; Compaction</text>
+
+          <rect x="32" y="62" width="148" height="92" rx="7" fill="#ffffff" stroke="#6ee7b7"/>
+          <text x="44" y="82" fill="#0f172a" font-size="12" font-weight="700">Snapshot #1 (v1)</text>
+          <text x="44" y="100" fill="#475569" font-size="11">• Schema ID = 0 (8 cols)</text>
+          <text x="44" y="116" fill="#475569" font-size="11">• 12 micro Parquet files</text>
+          <text x="44" y="134" fill="#047857" font-size="11" font-weight="600">Time-Travelable ✓</text>
+
+          <rect x="204" y="62" width="152" height="92" rx="7" fill="#ffffff" stroke="#6ee7b7"/>
+          <text x="216" y="82" fill="#0f172a" font-size="12" font-weight="700">Snapshot #2 (v2 Evol)</text>
+          <text x="216" y="100" fill="#475569" font-size="11">• Schema ID = 1 (+2 cols)</text>
+          <text x="216" y="116" fill="#475569" font-size="11">• 0-byte rewrite of #1</text>
+          <text x="216" y="134" fill="#047857" font-size="11" font-weight="600">Column-ID Mapped ✓</text>
+
+          <rect x="380" y="62" width="148" height="92" rx="7" fill="#ffffff" stroke="#6ee7b7"/>
+          <text x="392" y="82" fill="#0f172a" font-size="12" font-weight="700">Snapshot #3 (Compact)</text>
+          <text x="392" y="100" fill="#475569" font-size="11">• Op: replace (bin-pack)</text>
+          <text x="392" y="116" fill="#475569" font-size="11">• N files → 1 Parquet</text>
+          <text x="392" y="134" fill="#047857" font-size="11" font-weight="600">Row &amp; Cent Sum == #2 ✓</text>
+
+          <line x1="180" y1="108" x2="202" y2="108" stroke="#047857" stroke-width="2" marker-end="url(#arr)"/>
+          <line x1="356" y1="108" x2="378" y2="108" stroke="#047857" stroke-width="2" marker-end="url(#arr)"/>
+          <rect x="32" y="172" width="496" height="64" rx="7" fill="#ffffff" stroke="#a7f3d0"/>
+          <text x="46" y="194" fill="#0f172a" font-size="11" font-weight="600">lakectl time-travel --snapshot-id 1 ⇒ Restores Snap #1 while #3 serves compacted v2</text>
+          <text x="46" y="216" fill="#475569" font-size="10.8">Metadata JSON: format-version=2 · snapshots[] · snapshot-log[] · Parquet column stats</text>
+
+          <!-- Part B SCD2 -->
+          <rect x="568" y="14" width="538" height="240" rx="10" fill="#fff7ed" stroke="#f97316"/>
+          <text x="586" y="40" fill="#9a3412" font-size="13" font-weight="700">Part B · Bitemporal dbt SCD Type-2 Merchant Attribution</text>
+
+          <rect x="586" y="62" width="242" height="82" rx="7" fill="#ffffff" stroke="#fdba74"/>
+          <text x="598" y="82" fill="#0f172a" font-size="12" font-weight="700">Merchant M_07 · Version 1</text>
+          <text x="598" y="100" fill="#475569" font-size="11">• valid: 00:00Z → 03:00Z</text>
+          <text x="598" y="116" fill="#15803d" font-size="11" font-weight="600">• tier=LOW · mdr=180 bps</text>
+          <text x="598" y="132" fill="#475569" font-size="11">← Payment @ 01:30Z joins V1!</text>
+
+          <rect x="846" y="62" width="242" height="82" rx="7" fill="#ffffff" stroke="#fdba74"/>
+          <text x="858" y="82" fill="#0f172a" font-size="12" font-weight="700">Merchant M_07 · Version 2</text>
+          <text x="858" y="100" fill="#475569" font-size="11">• valid: 03:00Z → NULL (current)</text>
+          <text x="858" y="116" fill="#b91c1c" font-size="11" font-weight="600">• tier=HIGH_RISK · mdr=295 bps</text>
+          <text x="858" y="132" fill="#475569" font-size="11">← Payment @ 04:15Z joins V2!</text>
+
+          <rect x="586" y="162" width="502" height="74" rx="7" fill="#0f172a"/>
+          <text x="600" y="185" fill="#5eead4" font-size="11.2" font-family="Consolas, monospace">ON p.merchant_id = m.merchant_id AND p.event_ts &gt;= m.valid_from</text>
+          <text x="600" y="204" fill="#f8fafc" font-size="11.2" font-family="Consolas, monospace">AND (p.event_ts &lt; m.valid_to OR m.valid_to IS NULL)</text>
+          <text x="600" y="223" fill="#94a3b8" font-size="10.8">Eliminates retroactive MDR fee &amp; risk misstatement across historical periods</text>
+        </svg>
+      </div>
+    </div>
+  </section>
+
+  <section id="panel-evals" class="panel" role="tabpanel" aria-labelledby="tab-evals">
+    <div class="card">
+      <h2>12-Scenario Golden Chaos &amp; Conservation Gate (<code>lakectl eval</code>)</h2>
+      <p class="sub">CI fails immediately if any invariant regresses, a single cent drifts across any of the 6 ISO-4217 currencies, or any warehouse dialect fails AST parsing.</p>
+      <table>
+        <thead>
+          <tr><th>ID</th><th>Primitive Gated</th><th>Injected Chaos / Condition</th><th>Deterministic CI Assertion</th><th>Status</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>S-01</code></td><td>Schema Evolution (<code>BACKWARD</code>)</td><td>Add optional <code>sca_3ds_status</code> &amp; <code>device_risk_score</code> in <code>v2.yaml</code></td><td>Registry accepts <code>v1 → v2</code> seamlessly</td><td><span class="badge">PASS</span></td></tr>
+          <tr><td><code>S-02</code></td><td>Breaking Contract Block</td><td>Rename <code>amount_minor → amount_cents</code> &amp; drop <code>corridor</code> in <code>v3</code></td><td>Registry rejects pre-ingest with explicit rule violations</td><td><span class="badge">PASS</span></td></tr>
+          <tr><td><code>S-03</code></td><td>Poison-Pill DLQ Quarantine</td><td>1% malformed negative amounts &amp; invalid currency codes</td><td>Quarantined in <code>bronze.dlq_quarantine</code>; 0 consumer crashes</td><td><span class="badge">PASS</span></td></tr>
+          <tr><td><code>S-04</code></td><td>Out-of-Order Jitter (&lt;120s)</td><td>8% events delayed 15s–110s behind max <code>event_ts</code></td><td>Bucketed into true historical <code>event_ts</code> 1m/5m window</td><td><span class="badge">PASS</span></td></tr>
+          <tr><td><code>S-05</code></td><td>Late Straggler Cutoff (&gt;120s)</td><td>2% events arriving &gt;120s behind active watermark</td><td>Routed to DLQ (<code>LATE_BEYOND_WATERMARK</code>); closed windows immutable</td><td><span class="badge">PASS</span></td></tr>
+          <tr><td><code>S-06</code></td><td>At-Least-Once Broker Replay</td><td>5% duplicate messages replayed with identical <code>payment_id</code></td><td><code>0</code> duplicate settlements in Silver &amp; Gold</td><td><span class="badge">PASS</span></td></tr>
+          <tr><td><code>S-07</code></td><td>PCI PAN Zero-Leakage</td><td>Raw 16-digit card numbers at producer ingress</td><td>HMAC-SHA256 <code>tok_*</code> only; <code>0</code> raw PANs in Parquet/DuckDB</td><td><span class="badge">PASS</span></td></tr>
+          <tr><td><code>S-08</code></td><td>Iceberg v2 Time-Travel</td><td>Query Silver <code>AS OF</code> Snapshot #1 after v2 schema evolution</td><td>Exact Snapshot #1 row count &amp; schema restored</td><td><span class="badge">PASS</span></td></tr>
+          <tr><td><code>S-09</code></td><td>Small-File Bin-Pack Compaction</td><td>Compact fragmented micro-batch Parquet files into target file(s)</td><td>File count reduced; 0 row loss &amp; 0 minor-unit drift</td><td><span class="badge">PASS</span></td></tr>
+          <tr><td><code>S-10</code></td><td>Bitemporal SCD2 PIT Attribution</td><td>12 merchants shift risk tier &amp; MDR bps at <code>T+03:00Z</code></td><td><code>T+01:30Z</code> gets old MDR; <code>T+04:15Z</code> gets new MDR</td><td><span class="badge">PASS</span></td></tr>
+          <tr><td><code>S-11</code></td><td>Zero-Cent Conservation</td><td>All 5,000 events across <code>AED, INR, EUR, GBP, USD, SGD</code></td><td><code>Bronze == Silver + Replays + DLQ</code> &amp; <code>Silver == Gold</code> (0 drift)</td><td><span class="badge">PASS</span></td></tr>
+          <tr><td><code>S-12</code></td><td>Multi-Warehouse SQL Parity</td><td>Transpile canonical SCD2 &amp; Gold SQL via <code>sqlglot</code></td><td>Valid AST round-trip on <code>Snowflake</code>, <code>Databricks</code> &amp; <code>BigQuery</code></td><td><span class="badge">PASS</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="panel-clouds" class="panel" role="tabpanel" aria-labelledby="tab-clouds">
+    <div class="card">
+      <h2>Multi-Cloud Production Rosetta (AWS · Databricks · Snowflake · GCP)</h2>
+      <p class="sub">Every local hermetic module maps 1-to-1 onto enterprise cloud primitives provisioned under <code>infra/terraform/</code>.</p>
+      <table>
+        <thead>
+          <tr><th>Architecture Zone</th><th>Hermetic Repo Module</th><th>AWS Native (<code>infra/terraform/aws_iceberg_lakehouse</code>)</th><th>Databricks Lakehouse (<code>infra/terraform/databricks_unity_catalog</code>)</th><th>GCP Equivalent</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><strong>Ingress Stream</strong></td><td><code>broker.py</code> in-process log (optional Redpanda compose)</td><td>Amazon MSK Serverless (IAM Auth, TLS)</td><td>Kafka / Confluent → Auto Loader</td><td>Cloud Pub/Sub (Ordering + DLQ)</td></tr>
+          <tr><td><strong>Schema Contract</strong></td><td><code>contracts.py</code> (<code>BACKWARD</code>)</td><td>AWS Glue Schema Registry</td><td>Unity Catalog Volume / Schema Enforcement</td><td>Pub/Sub Avro Schema + Dataplex</td></tr>
+          <tr><td><strong>Stream Compute</strong></td><td><code>watermark.py</code> + <code>spark_streaming.py</code></td><td>EMR Serverless Spark / Managed Flink</td><td>Lakeflow / DLT + Photon + AQE + <code>withWatermark</code></td><td>Dataproc Serverless Spark / Dataflow</td></tr>
+          <tr><td><strong>Open Lakehouse</strong></td><td><code>iceberg_store.py</code> (Iceberg v2)</td><td>S3 + Glue Iceberg Catalog + Athena v3</td><td>Unity Catalog Managed Iceberg / Delta UniForm + Liquid Clustering</td><td>BigLake Managed Iceberg-style tables</td></tr>
+          <tr><td><strong>Serving &amp; SCD2</strong></td><td><code>dbt/</code> + <code>marts.py</code> + <code>sqlglot</code></td><td><code>dbt-athena</code> / <code>dbt-redshift</code></td><td><code>dbt-databricks</code> + Row Filters &amp; Column Masks</td><td><code>dbt-bigquery</code> + Policy Tags</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="panel-sql" class="panel" role="tabpanel" aria-labelledby="tab-sql">
+    <div class="card">
+      <h2>Bitemporal SCD Type-2 Point-in-Time Join &amp; Multi-Dialect Transpilation</h2>
+      <p class="sub">Canonical SQL compiled by <code>dbt</code> and verified across Snowflake, Databricks Spark SQL, and BigQuery via <code>lakectl transpile --dialect all</code>.</p>
+      <div class="grid-2">
+        <div>
+          <h3>Point-in-Time Merchant Attribution (<code>int_payments_pit_enriched</code>)</h3>
+<pre>SELECT
+  p.payment_id,
+  p.event_ts,
+  p.merchant_id,
+  m.merchant_sk,
+  m.risk_tier AS historical_risk_tier,
+  m.mdr_bps   AS historical_mdr_bps,
+  p.amount_minor,
+  ROUND((p.amount_minor * m.mdr_bps) / 10000.0, 0) AS fee_minor
+FROM silver_cleared_payments AS p
+INNER JOIN dim_merchant_scd2 AS m
+  ON p.merchant_id = m.merchant_id
+ AND p.event_ts &gt;= m.valid_from
+ AND (p.event_ts &lt; m.valid_to OR m.valid_to IS NULL);</pre>
+        </div>
+        <div>
+          <h3>Zero-Cent Multi-Currency Conservation Check (<code>reconcile.py</code>)</h3>
+<pre>WITH ledger AS (
+  SELECT currency,
+    SUM(bronze_minor) AS bronze_total,
+    SUM(silver_minor + replay_dup_minor
+        + dlq_contract_minor + dlq_late_minor) AS accounted_total
+  FROM currency_conservation_summary
+  GROUP BY currency
+)
+SELECT currency, (bronze_total - accounted_total) AS cent_drift
+FROM ledger
+WHERE bronze_total &lt;&gt; accounted_total; -- Asserts 0 rows</pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    Built by Garvit Khare · Synthetic data only ("AegisPay Global Clearing", <code>seed=42</code>) · MIT License.
+  </footer>
+</main>
+
+<script>
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('[role="tab"]'));
+  var panels = Array.prototype.slice.call(document.querySelectorAll('[role="tabpanel"]'));
+  function activate(idx) {
+    tabs.forEach(function(t, i) {
+      var on = i === idx;
+      t.setAttribute('aria-selected', String(on));
+      t.tabIndex = on ? 0 : -1;
+      panels[i].classList.toggle('active', on);
+    });
+    tabs[idx].focus();
+  }
+  tabs.forEach(function(t, idx) {
+    t.addEventListener('click', function(){ activate(idx); });
+    t.addEventListener('keydown', function(e) {
+      if (e.key === 'ArrowRight') { e.preventDefault(); activate((idx + 1) % tabs.length); }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); activate((idx + tabs.length - 1) % tabs.length); }
+    });
+  });
+})();
+</script>
+</body>
+</html>

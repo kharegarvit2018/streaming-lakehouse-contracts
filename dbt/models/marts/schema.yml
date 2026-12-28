@@ -1,0 +1,370 @@
+version: 2
+
+models:
+  - name: dim_merchant_scd2
+    description: "SCD Type-2 merchant dimension preserving historical KYB risk tiers and MDR fee schedules."
+    config:
+      contract:
+        enforced: true
+    columns:
+      - name: merchant_sk
+        data_type: varchar
+        constraints:
+          - type: not_null
+        tests:
+          - not_null
+          - unique
+      - name: merchant_id
+        data_type: varchar
+        tests:
+          - not_null
+      - name: merchant_legal_name
+        data_type: varchar
+      - name: mcc_code
+        data_type: varchar
+      - name: jurisdiction_code
+        data_type: varchar
+        tests:
+          - not_null
+      - name: kyb_status
+        data_type: varchar
+      - name: risk_tier
+        data_type: varchar
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']
+      - name: mdr_bps
+        data_type: integer
+        tests:
+          - not_null
+      - name: rolling_reserve_bps
+        data_type: integer
+        tests:
+          - not_null
+      - name: valid_from
+        data_type: timestamp
+        tests:
+          - not_null
+      - name: valid_to
+        data_type: timestamp
+      - name: is_current
+        data_type: boolean
+        tests:
+          - not_null
+
+  - name: dim_corridor
+    description: "Cross-border clearing corridor dimension with PSD3/CBUAE/MAS regulatory regimes and Basel III liquidity haircuts."
+    config:
+      contract:
+        enforced: true
+    columns:
+      - name: corridor_id
+        data_type: varchar
+        constraints:
+          - type: not_null
+        tests:
+          - not_null
+          - unique
+      - name: origin_currency
+        data_type: varchar
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['AED', 'INR', 'EUR', 'GBP', 'USD', 'SGD']
+      - name: settlement_currency
+        data_type: varchar
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['AED', 'INR', 'EUR', 'GBP', 'USD', 'SGD']
+      - name: regulatory_regime
+        data_type: varchar
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['PSD3_SEPA', 'CBUAE_RBI_IPP', 'MAS_RBI_FAST', 'FCA_PSR', 'GLOBAL_SWIFT_ISO20022']
+      - name: instant_rail_eligible
+        data_type: boolean
+        tests:
+          - not_null
+      - name: standard_settlement_sla_hours
+        data_type: integer
+        tests:
+          - not_null
+      - name: liquidity_haircut_bps
+        data_type: integer
+        tests:
+          - not_null
+
+  - name: fct_clearing_settlements
+    description: "Idempotent incremental clearing fact table joining bitemporal SCD2 merchant fees and as-of USD FX ticks with zero-cent drift."
+    config:
+      contract:
+        enforced: true
+    columns:
+      - name: payment_id
+        data_type: varchar
+        constraints:
+          - type: not_null
+        tests:
+          - not_null
+          - unique
+      - name: event_id
+        data_type: varchar
+        tests:
+          - not_null
+      - name: merchant_id
+        data_type: varchar
+        tests:
+          - not_null
+      - name: merchant_sk
+        data_type: varchar
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_merchant_scd2')
+              field: merchant_sk
+      - name: corridor_id
+        data_type: varchar
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_corridor')
+              field: corridor_id
+      - name: currency
+        data_type: varchar
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['AED', 'INR', 'EUR', 'GBP', 'USD', 'SGD']
+      - name: settlement_currency
+        data_type: varchar
+        tests:
+          - not_null
+      - name: payment_rail
+        data_type: varchar
+        tests:
+          - not_null
+      - name: settlement_status
+        data_type: varchar
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['CLEARED', 'SETTLED', 'PENDING_CLEARING', 'DECLINED']
+      - name: merchant_risk_tier_at_event
+        data_type: varchar
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']
+      - name: applied_mdr_bps
+        data_type: integer
+        tests:
+          - not_null
+      - name: gross_amount_minor
+        data_type: bigint
+        tests:
+          - not_null
+      - name: fee_amount_minor
+        data_type: bigint
+        tests:
+          - not_null
+      - name: reserve_holdback_minor
+        data_type: bigint
+        tests:
+          - not_null
+      - name: net_settlement_minor
+        data_type: bigint
+        tests:
+          - not_null
+      - name: gross_amount_major
+        data_type: decimal(18, 4)
+        tests:
+          - not_null
+      - name: gross_amount_usd
+        data_type: decimal(18, 4)
+        tests:
+          - not_null
+      - name: event_ts
+        data_type: timestamp
+        tests:
+          - not_null
+      - name: settlement_date
+        data_type: date
+        tests:
+          - not_null
+      - name: ingested_at
+        data_type: timestamp
+        tests:
+          - not_null
+
+  - name: fct_fraud_velocity_1m
+    description: "1-minute event-time tumbling window fraud velocity aggregates per merchant, corridor, and tokenized payer."
+    config:
+      contract:
+        enforced: true
+    columns:
+      - name: velocity_window_id
+        data_type: varchar
+        constraints:
+          - type: not_null
+        tests:
+          - not_null
+          - unique
+      - name: window_start_ts
+        data_type: timestamp
+        tests:
+          - not_null
+      - name: merchant_id
+        data_type: varchar
+        tests:
+          - not_null
+      - name: corridor_id
+        data_type: varchar
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_corridor')
+              field: corridor_id
+      - name: payer_account_hash
+        data_type: varchar
+        tests:
+          - not_null
+      - name: tx_count_1m
+        data_type: bigint
+        tests:
+          - not_null
+      - name: declined_tx_count_1m
+        data_type: bigint
+        tests:
+          - not_null
+      - name: distinct_rails_1m
+        data_type: bigint
+        tests:
+          - not_null
+      - name: total_amount_minor_1m
+        data_type: bigint
+        tests:
+          - not_null
+      - name: total_amount_usd_1m
+        data_type: decimal(18, 4)
+        tests:
+          - not_null
+      - name: max_fraud_score_1m
+        data_type: decimal(6, 4)
+        tests:
+          - not_null
+      - name: avg_fraud_score_1m
+        data_type: decimal(6, 4)
+        tests:
+          - not_null
+      - name: is_velocity_breach
+        data_type: boolean
+        tests:
+          - not_null
+
+  - name: mart_psd3_liquidity_exposure
+    description: "PSD3 client-funds safeguarding and Basel III HQLA intraday corridor liquidity exposure mart."
+    config:
+      contract:
+        enforced: true
+    columns:
+      - name: exposure_key
+        data_type: varchar
+        constraints:
+          - type: not_null
+        tests:
+          - not_null
+          - unique
+      - name: settlement_date
+        data_type: date
+        tests:
+          - not_null
+      - name: corridor_id
+        data_type: varchar
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_corridor')
+              field: corridor_id
+      - name: regulatory_regime
+        data_type: varchar
+        tests:
+          - not_null
+      - name: currency
+        data_type: varchar
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['AED', 'INR', 'EUR', 'GBP', 'USD', 'SGD']
+      - name: merchant_risk_tier
+        data_type: varchar
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']
+      - name: settled_tx_count
+        data_type: bigint
+        tests:
+          - not_null
+      - name: pending_clearing_tx_count
+        data_type: bigint
+        tests:
+          - not_null
+      - name: gross_volume_minor
+        data_type: bigint
+        tests:
+          - not_null
+      - name: fee_revenue_minor
+        data_type: bigint
+        tests:
+          - not_null
+      - name: rolling_reserve_pool_minor
+        data_type: bigint
+        tests:
+          - not_null
+      - name: net_payable_minor
+        data_type: bigint
+        tests:
+          - not_null
+      - name: unsettled_intraday_exposure_usd
+        data_type: decimal(18, 4)
+        tests:
+          - not_null
+      - name: basel3_hqla_buffer_usd
+        data_type: decimal(18, 4)
+        tests:
+          - not_null
+      - name: psd3_safeguarding_ratio
+        data_type: decimal(10, 4)
+        tests:
+          - not_null
+
+exposures:
+  - name: psd3_treasury_safeguarding_board
+    label: "PSD3 & Basel III Intraday Liquidity Safeguarding Cockpit"
+    type: dashboard
+    maturity: high
+    url: "https://bi.aegispay.example/dashboards/psd3-safeguarding-liquidity"
+    description: "Executive Treasury & Regulatory Reporting dashboard monitoring PSD3 client-funds safeguarding ratios and Basel III HQLA corridor buffers."
+    depends_on:
+      - ref('mart_psd3_liquidity_exposure')
+      - ref('fct_clearing_settlements')
+      - ref('dim_corridor')
+    owner:
+      name: "AegisPay Treasury & Regulatory Risk"
+      email: "treasury-risk@aegispay.example"
+
+  - name: realtime_fraud_velocity_feature_store
+    label: "Card & Instant-Rail 1m Fraud Velocity Feature Feed"
+    type: ml
+    maturity: high
+    url: "https://ml.aegispay.example/feature-views/fraud-velocity-1m"
+    description: "Downstream risk-scoring feature pipeline consuming 1-minute event-time velocity breaches and SCD2 merchant risk history."
+    depends_on:
+      - ref('fct_fraud_velocity_1m')
+      - ref('dim_merchant_scd2')
+    owner:
+      name: "AegisPay Payments Risk Engineering"
+      email: "risk-ml@aegispay.example"

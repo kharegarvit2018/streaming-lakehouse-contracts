@@ -1,0 +1,67 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Python ${{ matrix.python-version }} (pytest + lakectl eval)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install package and dev dependencies
+        run: pip install -e ".[dev]"
+
+      - name: Run hermetic test suite with coverage gate
+        run: pytest
+
+      - name: Execute 12-scenario lakehouse chaos & conservation gate
+        run: lakectl eval
+
+  terraform-validate:
+    name: Multi-Cloud Terraform (AWS Iceberg + Databricks UC)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+
+      - name: Check canonical Terraform HCL formatting
+        run: terraform fmt -check -recursive infra/terraform
+
+      - name: Validate AWS MSK + S3 Iceberg + Glue + Athena module
+        working-directory: infra/terraform/aws_iceberg_lakehouse
+        run: |
+          terraform init -backend=false
+          terraform validate
+
+      - name: Validate Databricks Unity Catalog + Liquid Clustering module
+        working-directory: infra/terraform/databricks_unity_catalog
+        run: |
+          terraform init -backend=false
+          terraform validate

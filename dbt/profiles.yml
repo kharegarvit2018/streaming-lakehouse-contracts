@@ -1,0 +1,13 @@
+aegispay_lakehouse:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: ./warehouse/aegispay.duckdb
+      threads: 4
+      extensions:
+        - parquet
+    ci:
+      type: duckdb
+      path: ":memory:"
+      threads: 4
