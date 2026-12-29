@@ -23,7 +23,10 @@ class BrokerRecord:
 
 
 class LocalPartitionedBroker:
-    """In-memory Kafka-style partitioned log supporting deterministic PAN routing, offset commit, and replay."""
+    """In-memory Kafka-style partitioned log: deterministic merchant-key routing, offset commit, and replay.
+
+    Records must be PAN-free: `publish` refuses any event still carrying `card_pan`.
+    """
 
     def __init__(self, partitions: int = 4) -> None:
         if partitions < 1:
@@ -49,14 +52,19 @@ class LocalPartitionedBroker:
         topic: str,
         event: Mapping[str, Any],
         key: str | None = None,
+        timestamp_ms: int | None = None,
     ) -> BrokerRecord:
-        """Append `event` to its deterministically routed partition and assign a monotonic offset."""
+        """Append `event` to its deterministically routed partition and assign a monotonic offset.
+
+        Routing key defaults to `merchant_id` (then `payment_id`); a card number is never a key. `timestamp_ms`
+        lets callers stamp a simulated ingest clock for deterministic runs.
+        """
+        if "card_pan" in event:
+            raise ValueError("Refusing to publish an event containing card_pan; tokenize at the ingress edge first")
         partitions = self._ensure_topic(topic)
         routing_key = key
         if routing_key is None:
-            pan = event.get("card_pan")
-            pid = event.get("payment_id")
-            routing_key = str(pan if isinstance(pan, str) and pan else (pid or "default"))
+            routing_key = str(event.get("merchant_id") or event.get("payment_id") or "default")
 
         part_id = self.partition_for_key(routing_key)
         part_log = partitions[part_id]
@@ -69,7 +77,7 @@ class LocalPartitionedBroker:
             offset=offset,
             key=routing_key,
             value=dict(event),
-            published_at_ms=int(time.time() * 1000),
+            published_at_ms=int(time.time() * 1000) if timestamp_ms is None else timestamp_ms,
             sequence_id=seq_id,
         )
         part_log.append(record)
@@ -78,6 +86,21 @@ class LocalPartitionedBroker:
     def publish_batch(self, topic: str, events: Iterable[Mapping[str, Any]]) -> list[BrokerRecord]:
         """Publish an ordered sequence of events and return their `BrokerRecord` envelopes."""
         return [self.publish(topic, ev) for ev in events]
+
+    def records(self, topic: str) -> list[BrokerRecord]:
+        """Return every record in `topic` in publish order (audit/scan helper)."""
+        flat = [rec for part in self._ensure_topic(topic) for rec in part]
+        return sorted(flat, key=lambda r: r.sequence_id)
+
+    def position(self, topic: str, group_id: str) -> dict[int, int]:
+        """Return the current read cursor per partition (what `commit` would persist)."""
+        self._ensure_topic(topic)
+        return {
+            part_id: self._read_cursors.get(
+                (topic, group_id, part_id), self._committed_offsets.get((topic, group_id, part_id), 0)
+            )
+            for part_id in range(self.partitions)
+        }
 
     def poll(
         self,

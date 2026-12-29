@@ -52,6 +52,23 @@ data "aws_iam_policy_document" "kms_key_policy" {
         "glue.amazonaws.com"
       ]
     }
+
+    # Confused-deputy guard: the services may use this key only on behalf of this account and only via
+    # Athena/Glue in this region, never through direct or cross-account calls.
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [data.aws_caller_identity.current.account_id]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "kms:ViaService"
+      values = [
+        "athena.${var.aws_region}.amazonaws.com",
+        "glue.${var.aws_region}.amazonaws.com"
+      ]
+    }
   }
 }
 

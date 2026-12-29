@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import math
 import random
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -54,6 +55,49 @@ class SyntheticClearingDataset:
     pinned_pre_change_payment_id: str
     pinned_post_change_payment_id: str
     summary_counts: dict[str, int]
+    # Simulated ingest clock: seconds after `base_ts` at which each event reaches the edge (deterministic under seed)
+    ingest_offsets_sec: list[int] = field(default_factory=list)
+
+
+def luhn_complete(partial_pan: str) -> str:
+    """Append the Luhn check digit to a digits-only partial PAN."""
+    total = 0
+    for idx, ch in enumerate(reversed(partial_pan)):
+        n = int(ch)
+        if idx % 2 == 0:
+            n = n * 2 - 9 if n > 4 else n * 2
+        total += n
+    return partial_pan + str((10 - total % 10) % 10)
+
+
+def with_injected_events(
+    dataset: SyntheticClearingDataset,
+    injections: Sequence[tuple[int, Mapping[str, Any]]],
+) -> SyntheticClearingDataset:
+    """Return a copy with extra events inserted *before* the given original positions (adversarial test hook).
+
+    Injected events inherit the ingest time of the event they are inserted before, are labelled `injected`, and
+    shift the schema-v2 cutover when they land ahead of it.
+    """
+    events = list(dataset.events)
+    labels = list(dataset.event_labels)
+    ingest = list(dataset.ingest_offsets_sec)
+    cutover = dataset.v2_cutover_index
+    for pos, event in sorted(injections, key=lambda item: item[0], reverse=True):
+        events.insert(pos, dict(event))
+        labels.insert(pos, "injected")
+        ingest.insert(pos, ingest[min(pos, len(ingest) - 1)])
+        if pos < cutover:
+            cutover += 1
+    counts = {**dataset.summary_counts, "total": len(events), "injected": len(injections)}
+    return replace(
+        dataset,
+        events=events,
+        event_labels=labels,
+        ingest_offsets_sec=ingest,
+        v2_cutover_index=cutover,
+        summary_counts=counts,
+    )
 
 
 def build_merchants_changelog(base_epoch: datetime = BASE_EPOCH) -> list[dict[str, Any]]:
@@ -127,8 +171,8 @@ def generate_synthetic_dataset(
     }
     merchant_ids = sorted(merchant_countries.keys())
 
-    # Pool of 240 synthetic 16-digit card PANs (400000 test BIN range)
-    card_pans = [f"400000{rng.randint(1000000000, 9999999999)}" for _ in range(240)]
+    # Pool of 240 synthetic 16-digit Luhn-valid card PANs (400000 test BIN range)
+    card_pans = [luhn_complete(f"400000{rng.randint(100000000, 999999999)}") for _ in range(240)]
 
     n_poison = max(1, round(num_events * 0.01))
     n_dup = max(1, round(num_events * 0.05))
@@ -279,4 +323,5 @@ def generate_synthetic_dataset(
         pinned_pre_change_payment_id=events[pre_pin_idx]["payment_id"],
         pinned_post_change_payment_id=events[post_pin_idx]["payment_id"],
         summary_counts=summary_counts,
+        ingest_offsets_sec=[int(slot) for slot in slot_offsets],
     )

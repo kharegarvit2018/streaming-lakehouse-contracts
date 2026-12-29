@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
 import pytest
+
+# Deterministic, test-only tokenization key (production reads LAKECTL_PAN_KEY from a secret store)
+os.environ.setdefault("LAKECTL_PAN_KEY", "test-only-pan-key-0123456789abcdef")
 
 from lakectl.contracts import DataContract, SchemaRegistry, default_contracts_dir
 from lakectl.evals import PipelineExecutionArtifacts, execute_lakehouse_pipeline
@@ -34,7 +38,7 @@ def sample_valid_event() -> dict[str, Any]:
         "payment_id": "PAY-900001",
         "event_ts": "2026-06-01T01:15:30Z",
         "merchant_id": "M-001",
-        "card_pan": "4000001234567890",
+        "card_pan": "4000001234567899",
         "amount_minor": 12500,
         "currency": "EUR",
         "corridor": "EU-SEPA",

@@ -12,27 +12,37 @@ contract:
       type: string
       required: true
       non_empty: true
-      description: Globally unique clearing event identifier
+      max_length: 32
+      format: payment_id
+      description: Globally unique clearing event identifier, e.g. PAY-000123 (trimmed and upper-cased on ingest; 1-3 hyphen-separated alphanumeric segments, at most 8 consecutive digits)
     - name: event_ts
       type: timestamp
       required: true
-      description: ISO-8601 UTC event-time timestamp
+      min_ts: "2000-01-01T00:00:00Z"
+      max_ts: "2100-01-01T00:00:00Z"
+      max_future_skew_sec: 60
+      max_age_sec: 86400
+      description: ISO-8601 UTC event-time timestamp (at most 60 s ahead of and 24 h behind ingest time)
     - name: merchant_id
       type: string
       required: true
       non_empty: true
-      description: Acquiring merchant identifier
+      max_length: 13
+      format: merchant_id
+      description: Acquiring merchant identifier, e.g. M-001 (1-4 letters, hyphen, up to 8 digits)
     - name: card_pan
       type: string
       required: true
       pii: true
+      luhn: true
       min_length: 12
       max_length: 19
-      description: Raw Primary Account Number (must be HMAC-tokenized prior to Silver/Gold)
+      description: Raw Primary Account Number (digits only, Luhn-valid; HMAC-tokenized at the ingress edge, never stored raw)
     - name: amount_minor
       type: int
       required: true
       min: 1
+      max: 10000000000
       description: Transaction value in integer minor currency units (fils/paise/cents/pence)
     - name: currency
       type: string
@@ -43,7 +53,9 @@ contract:
       type: string
       required: true
       non_empty: true
-      description: Domestic or cross-border clearing corridor
+      max_length: 10
+      format: corridor
+      description: Domestic or cross-border clearing corridor, e.g. EU-SEPA (two upper-case codes joined by a hyphen)
     - name: status
       type: string
       required: true
@@ -53,7 +65,8 @@ contract:
       type: string
       required: false
       pii: true
-      description: Optional originating IPv4 address (masked to /24 subnet in Silver)
+      format: ip
+      description: Optional originating IPv4 or IPv6 address (masked to /24 or /48 in Silver)
     - name: sca_3ds_status
       type: string
       required: false

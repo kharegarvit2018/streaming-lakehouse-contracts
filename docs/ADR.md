@@ -1,88 +1,118 @@
 # Architecture Decision Records (ADRs) — Streaming Payments Lakehouse & Data Contracts
 
+Each record states the decision and then separates **Implemented** (what `src/lakectl/` does and the tests verify) from **Target design (not implemented)** where the production intent goes beyond the reference code.
+
 ---
 
-## ADR-001: Producer-Side `BACKWARD` Schema Contracts & Ingress HMAC PAN Tokenization Over Schema-on-Read Bronze
+## ADR-001: Producer-Edge YAML Contracts & HMAC PAN Tokenization Before the Broker, Over Schema-on-Read Bronze
 
 - **Status:** Accepted
-- **Context:** Traditional "dump raw JSON into Bronze, clean it in Silver" pipelines fail in regulated payments for two reasons: (1) unannounced producer breaking changes (dropping `amount_minor` or changing `currency` types) surface hours later inside downstream `dbt` jobs, and (2) landing raw 16-digit card Primary Account Numbers (PANs) in Bronze Parquet pulls the entire analytical Lakehouse and every data analyst into **PCI-DSS Scope**.
+- **Context:** The "land raw JSON in Bronze, clean it in Silver" pattern has two problems in regulated payments: unannounced producer breaking changes (dropping `amount_minor`, changing a type) surface late in downstream jobs, and raw card Primary Account Numbers (PANs) in storage pull the whole analytical platform into **PCI-DSS scope**.
 - **Options Considered:**
-  1. Land raw untyped JSON strings into Bronze (`schema-on-read`) and apply regex masking + type casting in Silver.
-  2. Enforce a versioned JSON/Avro Schema Contract Registry (`BACKWARD` compatibility mode) plus deterministic keyed `HMAC-SHA256` PAN tokenization at the Zone 2 ingress boundary before any Lakehouse write, routing non-conformant payloads to `bronze.dlq_quarantine`.
+  1. Land raw untyped JSON (`schema-on-read`) and mask and cast in Silver.
+  2. Enforce a versioned data contract with a `BACKWARD` compatibility check, and tokenize the PAN with keyed `HMAC-SHA256` at the ingress edge, **before** the event reaches the broker or any storage, routing non-conformant events to a redacted DLQ.
 - **Decision:** Option 2.
+- **Implemented:**
+  - Contracts are custom YAML (`contracts/payment_event.v1.yaml`, `v2`, and a breaking `v3` fixture); `SchemaRegistry` checks `BACKWARD` (also `FORWARD` and `FULL`) and `ContractGate` validates each event (types, enums, ranges, Luhn as a contract rule, `event_ts` plausibility, strict ASCII formats on `payment_id` / `merchant_id` / `corridor`, undeclared fields rejected, and a Luhn check on a digit projection as a second layer).
+  - Tokens are `tok_` + 32 hex (128 bits) of HMAC-SHA256, key from `LAKECTL_PAN_KEY` (at least 16 characters; a per-run random key is used otherwise and outputs say `pan_key=ephemeral-demo`). Broker records carry no `card_pan` and `publish` refuses one; DLQ payloads are redacted. `S-07`, a heuristic scan of 17 sinks plus file names, finds no PAN.
+  - Additive evolution `v1 -> v2` (`sca_3ds_status`, `device_risk_score`) passes (`S-01`); the `v3` rename/removal is rejected (`S-02`).
 - **Consequences:**
-  - (+) **Zero PCI contamination:** Raw Luhn-valid PANs never touch S3/Parquet (`raw_pan_leaks = 0` verified by `S-04`), while deterministic `pan_token` preserves velocity/fraud joinability across sessions.
-  - (+) **Safe additive evolution:** Producers can add optional nullable fields in `v2` (`fx_quote_id`, `regulatory_corridor`) without coordinating consumer downtime (`S-01`), while breaking removals fail fast in CI (`S-02`).
-  - (-) Requires maintaining explicit contract manifests (`contracts/payment_event.v1.json`, `v2.json`) and KMS-backed secret rotation for the HMAC key in production.
+  - (+) A raw PAN cannot be stored in an identifier field (strict formats) and a rejected value is never copied into a DLQ, so raw PANs should not reach the log, the DLQs, Silver, Gold or metadata (the scan backing this is heuristic); the deterministic token still supports joins on the same card.
+  - (+) Producers can add optional fields without coordinating consumer downtime; breaking changes fail fast in the test suite.
+  - (-) Contracts must be maintained by hand, and in production the HMAC key needs a KMS-backed secret with rotation, which this repo does not implement.
+  - (-) Rejecting any non-card string that holds a Luhn-valid 13-19 digit run (spaces, dashes, dots, underscores, `/` and surrounding letters do not hide it) as `PAN_LIKE_VALUE` is a deliberate privacy trade-off: roughly one in ten random long numeric identifiers passes Luhn and is refused.
+  - (-) The synthetic generator keeps raw PANs in memory as the simulated external producer.
+- **Target design (not implemented):** a hosted schema registry (Avro / Protobuf / JSON Schema) and a managed key service.
 
 ---
 
-## ADR-002: Bounded `120s` Event-Time Watermark + Explicit Straggler Quarantine Over Unbounded State or Silent Drop
+## ADR-002: Bounded `120 s` Event-Time Watermark with Explicit Quarantine and Idempotent Dedup, Over Unbounded State or Silent Drop
 
 - **Status:** Accepted
-- **Context:** Cross-border payment packets arrive out of order due to switch retries and regional telemetry lag, while Kafka/Redpanda guarantees at-least-once delivery (`~5%` replay duplicates under broker failover). Grouping by `ingest_ts` misassigns end-of-minute settlements; holding state forever causes OOM crashes in Spark executors; and `Spark Structured Streaming`'s default drop-on-late behavior silently destroys money conservation.
+- **Context:** Cross-border packets arrive out of order and brokers deliver at-least-once. Grouping by ingest time misassigns end-of-minute settlements; holding dedup state forever exhausts memory; and the default drop-on-late behaviour of stream processors silently destroys money conservation.
 - **Options Considered:**
-  1. Window by processing wall-clock (`ingest_ts`) with append-only writes.
-  2. Retain unbounded deduplication and window state across all historical keys.
-  3. Advance an event-time watermark `W(t) = max(event_ts) - 120s` with bounded `payment_id` deduplication state, emitting closed windows immutably and routing valid events where `event_ts < W(t)` to `bronze.dlq_quarantine` (`reason = 'LATE_BEYOND_WATERMARK'`).
+  1. Window by processing time with append-only writes.
+  2. Keep unbounded dedup and window state.
+  3. A bounded out-of-orderness watermark `W = max(event_ts) - 120 s`, dedup on `payment_id` with a payload fingerprint and horizon-based eviction, and quarantine of events behind `W`.
 - **Decision:** Option 3.
+- **Implemented (`watermark.py`):**
+  - One global maximum, watermark evaluated per event. `event_ts < W` is quarantined as `LATE_BEYOND_WATERMARK` (PAN-redacted, amounts preserved); out-of-order events within 120 s keep their true 1-minute window (`S-04`, `S-05`).
+  - The ledger distinguishes `DUPLICATE_REPLAY` (identical payload) from `DUPLICATE_CONFLICT` (different payload, own bucket). State is evicted `watermark delay + 3,600 s` behind the newest event, so the ledger and window memory is O(horizon) (the committed-id index and the in-memory DLQ lists are not bounded). A replay older than the horizon is a duplicate if it matches an id already committed to Silver (the committed-id index grows with Silver rows) and otherwise lands in the late DLQ as `REPLAY_OR_LATE_BEYOND_HORIZON`; any DLQ re-drive must dedupe against Silver.
+  - The watermark can never be advanced past the reference clock plus 60 s (`EVENT_TS_AHEAD_OF_CLOCK`); the clock is the processing clock, never a record field. A watermark-jump guard holds an event more than 3,600 s ahead of the maximum as `WATERMARK_OUTLIER`; automatic resync after repeated leaps is opt-in. The contract also bounds `event_ts` to 60 s ahead of and 24 h behind the processing clock (`S-13` exercises the edge bound, the ceiling and the jump guard separately). Reconciliation fails if more than 5% of events are late.
+- **Delivery semantics:** at-least-once with idempotent processing. This is **not** end-to-end exactly-once. Each Silver commit carries a run id and batch index so a restarted process skips committed batches (`S-14`), but the broker is in memory and restart is an O(n) replay of the deterministic stream, with no cross-process lock.
+- **Terminology note:** this is bounded out-of-orderness. It is not Beam "allowed lateness" (a post-watermark window grace period), and Flink and Spark compute watermarks differently.
 - **Consequences:**
-  - (+) **Bounded memory + exact auditability:** State store memory stays proportional to the active `120s` horizon; jittered packets (`<= 120s`) settle in their true historical window (`S-06`), and extreme stragglers (`> 120s`) are preserved in `bronze.dlq_quarantine` for formal T+1 accounting adjustment rather than silently disappearing (`S-07`, `S-08`).
-  - (-) Downstream T+0 intraday dashboards have a predictable `120s` watermark completeness delay before a 1-minute settlement window closes.
+  - (+) Ledger and window state stays bounded; jittered events settle in their true window; stragglers are preserved for later accounting adjustment instead of vanishing.
+  - (-) A closed 1-minute window is known complete only `120 s` after its end.
+  - (-) A single global watermark means one lagging partition or key is judged against the global maximum.
 
 ---
 
-## ADR-003: Apache Iceberg Format v2 Over Hive-Partitioned Parquet
+## ADR-003: An Iceberg-style Snapshot Layer over PyArrow Parquet, Instead of Hive-style Parquet Directories
 
-- **Status:** Accepted
-- **Context:** Streaming pipelines require frequent micro-batch appends, idempotent `MERGE INTO` upserts, background small-file compaction, and schema evolution—all while BI and `dbt` readers query the same tables concurrently. Raw Hive-partitioned Parquet (`s3://bucket/table/dt=2026-12-28/*.parquet`) lacks atomic commits, exposes half-written compactions, breaks when columns are renamed/reordered, and requires expensive `LIST` operations on S3.
+- **Status:** Accepted (as a reference implementation of the idea, not as Apache Iceberg)
+- **Context:** Streaming micro-batches need atomic commits, versioned table state, additive schema evolution and safe small-file compaction while readers query the same table. Hive-style directory-partitioned Parquet offers none of these.
 - **Options Considered:**
-  1. Hive-style directory-partitioned Parquet managed via `MSCK REPAIR TABLE`.
-  2. Proprietary single-warehouse internal tables (e.g., Snowflake internal stage tables only).
-  3. **Apache Iceberg v2** open table format with immutable metadata JSON, manifest lists, column `field_id` evolution, hidden partitioning (`days(event_ts)`), and snapshot-isolated bin-pack compaction.
-- **Decision:** Option 3 (with Databricks `Delta UniForm` / `Unity Catalog` Iceberg interoperability supported in Terraform).
+  1. Hive-style Parquet directories repaired with `MSCK REPAIR TABLE`.
+  2. A single warehouse's internal tables.
+  3. An open table format with immutable metadata, snapshots, column ids and compaction.
+- **Decision:** Option 3, implemented here as a small Python layer (`iceberg_store.py`) that uses Iceberg's metadata vocabulary (`format-version: 2`, snapshots, schemas, snapshot log) over PyArrow Parquet. The `pyiceberg` library is not used.
+- **Implemented:**
+  - One snapshot per commit; a JSON manifest per snapshot with a SHA-256 checked on read; compare-and-swap metadata commits by atomic hard-link creation of a fully written temp file (`CommitConflictError`), hash-chained metadata files, and a SHA-256 per data file verified on read (nothing is signed); `append`, `replace` (compaction) and a copy-on-write `upsert_merge` that the pipeline does not use.
+  - Additive schema evolution (schema 0 -> 1, ids 10 and 11) without rewriting files; time travel by snapshot id (`S-08`); `lakectl compact` `6 -> 1` files with unchanged rows and minor-unit sum (`S-09`).
+- **Not implemented:** a catalog, partition specs (specs are empty), hidden partitioning, delete files and merge-on-read, snapshot expiry and orphan-file cleanup, and any guarantee for concurrent readers. Reads are by column name, so renames are unsupported. The layout is not readable by Iceberg engines.
 - **Consequences:**
-  - (+) **Zero-rewrite schema evolution & safe compaction:** Adding `v2` columns updates metadata only (`S-01`), and `lakectl compact` replaces 24 micro-files with 3 target files in `snap_3` while concurrent readers and `VERSION AS OF snap_1` time-travel queries remain 100% consistent (`S-09`, `S-10`).
-  - (+) **Multi-engine openness:** The exact same S3 Parquet data files are readable by Spark, Trino/Athena, Snowflake Iceberg Tables, Databricks Unity Catalog, and BigQuery BigLake.
-  - (-) Requires scheduled `expire_snapshots` and `remove_orphan_files` maintenance jobs to bound historical S3 storage costs.
+  - (+) The design ideas (atomic snapshots, metadata-only evolution, time travel, compaction) are exercised by deterministic tests with no cluster.
+  - (-) Everything about real Iceberg (catalogs, REST, engine interoperability, expiry, partition evolution) must be validated on the real format.
+- **Target design (not implemented):** Apache Iceberg tables in a catalog (Glue, Unity Catalog or BigLake) with scheduled `expire_snapshots` and orphan-file cleanup.
 
 ---
 
-## ADR-004: Integer Minor-Unit Monetary Representation + Conservation Gate Over IEEE-754 Floats
+## ADR-004: Integer Minor-Unit Money and a Conservation Gate, Over IEEE-754 Floats
 
 - **Status:** Accepted
-- **Context:** Storing clearing amounts as `FLOAT` / `DOUBLE` introduces binary representation errors (`0.1 + 0.2 = 0.30000000000000004`), causing cumulative cent drift across multi-million-row window aggregations and failing financial reconciliation gates.
+- **Context:** `FLOAT`/`DOUBLE` amounts introduce binary representation error (`0.1 + 0.2 = 0.30000000000000004`) and cumulative drift across large aggregations, which fails reconciliation.
 - **Options Considered:**
-  1. IEEE-754 `DOUBLE` with `ROUND(x, 2)` at presentation time.
-  2. Arbitrary-precision stringified decimals in JSON payloads.
-  3. Signed 64-bit **integer minor units** (`amount_minor: int`, `fee_minor: int`, `currency_exponent: int = 2`) paired with an automated per-currency conservation equation (`ingress_valid == silver_cleared + dlq_late`).
-- **Decision:** Option 3 (converting to exact `NUMERIC(18, 2)` / `DECIMAL(18, 2)` only at executive presentation views if required).
-- **Consequences:**
-  - (+) **Mathematically exact arithmetic:** `SUM(amount_minor)` is associative, commutative, and hardware-exact across Python, PySpark, DuckDB/SQLite, Snowflake, Databricks, and BigQuery (`cent_drift = 0` across all 6 currencies in `S-08`).
-  - (-) Fee basis-point calculation (`(amount_minor * fee_bps + 5000) // 10000` half-up integer rounding) must be explicitly documented and tested in `dbt` macros so Python and SQL engines match to the exact minor unit.
-
----
-
-## ADR-005: Bitemporal `dbt` SCD Type-2 Point-in-Time Joins Over Mutable Current-State Dimensions (`SCD1`)
-
-- **Status:** Accepted
-- **Context:** Merchant risk tiers and contractual interchange/clearing fees (`fee_bps`) change dynamically when compliance reviews complete (e.g., `M-104` upgraded from `LOW` `180 bps` to `HIGH_RISK` `295 bps` at `03:00 UTC`). Re-running a `dbt` settlement mart against an overwritten `SCD1` merchant table retroactively alters morning fee revenue by `+115 bps`, violating audit immutability.
-- **Options Considered:**
-  1. `SCD Type-1` overwrite on `dim_merchant` with daily CSV backups.
-  2. Stamp merchant attributes onto payment events at producer origin (unavailable when risk CDC originates from an independent compliance domain).
-  3. Build a `dbt` **SCD Type-2** dimension (`scd2_dim_merchant` with half-open `[valid_from, valid_to)` intervals) and join facts via `p.event_ts >= m.valid_from AND (p.event_ts < m.valid_to OR m.valid_to IS NULL)`.
+  1. `DOUBLE` with `ROUND(x, 2)` at presentation time.
+  2. Decimal strings in payloads.
+  3. Signed 64-bit integer minor units (`amount_minor`) with a per-currency conservation equation.
 - **Decision:** Option 3.
+- **Implemented:**
+  - `amount_minor` is an `int` between 1 and `10^10` in the contract. Fees are `(amount_minor * mdr_bps + 5000) // 10000` and FX conversion uses integer micro-rates, `(amount_minor * rate_micros + 500000) // 1000000` (integer half-up). Mart columns are `amount_usd_minor`, `amount_eur_minor`, `window_amount_usd_minor` and `settled_exposure_*_minor`.
+  - `reconcile_lakehouse` requires, per currency, `bronze = silver + replays + late + contract DLQ + conflicts + outliers` and `Silver CLEARED = Gold fct_clearing_settlements` (`S-11`), plus the 5% late-share bound.
 - **Consequences:**
-  - (+) **100% deterministic historical replay:** Rebuilding marts 6 months later reproduces identical fee basis points (`180 bps` at `01:30 UTC` vs `295 bps` at `04:15 UTC`, verified in `S-11`).
-  - (-) Range-inequality joins (`>=` and `<`) can trigger Cartesian skew on large tables unless paired with an equality predicate (`p.merchant_id = m.merchant_id`) and clustering on `(merchant_id, valid_from)`.
+  - (+) Sums are exact and order-independent in Python and DuckDB.
+  - (-) Rounding rules must be repeated wherever the logic is duplicated. The dbt models in this repo do **not** repeat them: they use float division and `round`, so they diverge from the DuckDB marts that the tests verify.
 
 ---
 
-## ADR-006: `sqlglot` Multi-Dialect AST Transpilation + Dual AWS/Databricks Terraform Over Single-Cloud Lock-In
+## ADR-005: Valid-time SCD Type 2 Point-in-Time Joins Over a Mutable Current-State Dimension (`SCD1`)
 
 - **Status:** Accepted
-- **Context:** Enterprise Data Platform teams frequently straddle AWS-native data lakes (`MSK` + `Glue` + `Athena`/`Snowflake`), `Databricks Unity Catalog` workspaces, and `BigQuery` analytics hubs. Hand-maintaining three copies of SQL marts leads to subtle date-math, type-cast, and `QUALIFY` / window-function drift.
-- **Decision:** Author canonical ANSI/DuckDB-compatible SQL models in `dbt/` and compile/verify target ASTs for **`snowflake`**, **`databricks`**, and **`bigquery`** via `sqlglot` (`lakectl transpile --dialect all`), paired with modular Terraform under `infra/terraform/` covering both **AWS (`MSK` + `S3 Iceberg` + `Glue` + `KMS`)** and **Databricks (`Unity Catalog`)**.
+- **Context:** Merchant risk tiers and fee rates change when compliance reviews finish. In the synthetic data, merchants `M-001`..`M-012` move from `LOW`/180 bps to `HIGH_RISK`/295 bps at `2026-06-01T03:00:00Z`. Joining facts to an overwritten `SCD1` dimension retroactively restates morning fees (+115 bps) and breaks audit reproducibility.
+- **Options Considered:**
+  1. `SCD Type 1` overwrite of `dim_merchant`.
+  2. Stamp merchant attributes onto events at the producer (unavailable when risk data comes from an independent domain).
+  3. An `SCD Type 2` dimension with half-open `[valid_from, valid_to)` intervals and a point-in-time join on `event_ts`.
+- **Decision:** Option 3.
+- **Implemented:** `dim_merchant_scd2` (52 rows) is built in DuckDB from the change log with `valid_to` from `LEAD(effective_ts)`. `int_payments_pit_enriched` left-joins on `merchant_id` and the validity interval; payments with no merchant version are kept and flagged `UNATTRIBUTED`. `S-10` asserts that the pinned `T+01:30` payment gets `LOW`/180 bps, the `T+04:15` payment gets `HIGH_RISK`/295 bps, and no evolving-merchant row is misattributed.
+- **Terminology note:** this is valid-time only. There is no recorded-at (system-time) axis, so it is not bitemporal.
 - **Consequences:**
-  - (+) **CI-enforced portability (`S-12`):** Any SQL construct that fails clean AST translation to `Snowflake`, `Databricks`, or `BigQuery` is caught in `< 2s` during local `pytest` / `lakectl eval` without provisioning cloud warehouses.
-  - (-) Dialect-specific physical tuning (`CLUSTER BY`, `LIQUID CLUSTERING`, `PARTITION BY DATE(event_ts)`) is injected via thin per-target DDL wrappers rather than inline inside shared `SELECT` transformations.
+  - (+) Rebuilding the marts later reproduces identical fee attribution.
+  - (-) Range-inequality joins can skew on large tables unless paired with the equality predicate on `merchant_id` and clustering on `(merchant_id, valid_from)`.
+- **Not implemented:** execution of the `dbt/` SCD2 snapshot and marts, which are a separate, diverged implementation.
+
+---
+
+## ADR-006: `sqlglot` Multi-Dialect Transpilation and Reference Terraform, Over Single-Warehouse SQL and Single-Cloud IaC
+
+- **Status:** Accepted
+- **Context:** Teams often straddle AWS-native lakes, Databricks and BigQuery. Hand-maintaining a copy of each mart per warehouse invites drift in date math, casts and window functions.
+- **Decision:** Author the canonical marts once as DuckDB SQL (`CANONICAL_MART_MODELS` in `marts.py`), transpile with `sqlglot` to **Snowflake**, **Databricks** and **BigQuery**, and re-parse each result in its target dialect. Provide reference Terraform for **AWS** and **Databricks** under `infra/terraform/`.
+- **Implemented:**
+  - `lakectl transpile --dialect all` produces and re-parses 5 models x 3 dialects (`S-12`). The check proves the output parses; the SQL is never executed on the target warehouses and equal results are not proven.
+  - The Terraform modules are format-checked and validated in the GitHub Actions workflow (`terraform fmt -check`, `init -backend=false`, `validate`); they are never planned or applied.
+- **Consequences:**
+  - (+) Syntax-level portability regressions are caught offline, with no cloud account.
+  - (-) Dialect-specific physical tuning (clustering, partitioning) would be added through per-target DDL wrappers, which this repo does not contain. Semantic differences between engines (integer division, time zones, `NULL` ordering) are not tested.
+- **Target design (not implemented):** executing the transpiled SQL against real warehouses (or their emulators) and comparing result sets.

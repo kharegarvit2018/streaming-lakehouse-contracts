@@ -36,7 +36,7 @@ jobs:
       - name: Run hermetic test suite with coverage gate
         run: pytest
 
-      - name: Execute 12-scenario lakehouse chaos & conservation gate
+      - name: Execute 14-scenario lakehouse chaos & conservation gate
         run: lakectl eval
 
   terraform-validate:

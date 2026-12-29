@@ -2,18 +2,20 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="theme-color" content="#0f1b33">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Streaming Payments Lakehouse &amp; Data Contracts — Architecture, HLD &amp; LLD</title>
-<meta name="description" content="Real-time payments streaming lakehouse with BACKWARD schema contracts, 120s event-time watermarks, Iceberg-style v2 (PyArrow) snapshots/compaction, bitemporal dbt SCD Type-2 regulatory marts, sqlglot Snowflake/Databricks/BigQuery parity &amp; Terraform reference modules IaC.">
+<meta name="description" content="A reference design for streaming payments data: schema contracts at the door, event-time watermarks for late data, replay-safe dedup and totals that reconcile to the cent. Maps to Pub/Sub, Dataflow and BigQuery.">
 <meta property="og:type" content="website">
-<meta property="og:title" content="Streaming Payments Lakehouse &amp; Data Contracts — Kafka, Iceberg v2, dbt SCD2 &amp; Terraform">
-<meta property="og:description" content="12/12 chaos invariants, 0-cent drift across 6 currencies, 0 duplicate settlements under 5% broker replay, 3/3 warehouse dialects &amp; 99.6% test coverage.">
+<meta property="og:title" content="Streaming Payments Lakehouse &amp; Data Contracts — late, duplicate and changing data">
+<meta property="og:description" content="A reference design for streaming payments data: schema contracts at the door, event-time watermarks for late data, replay-safe dedup and totals that reconcile to the cent. Maps to Pub/Sub, Dataflow and BigQuery.">
 <meta property="og:url" content="https://kharegarvit2018.github.io/streaming-lakehouse-contracts/">
-<meta property="og:image" content="https://kharegarvit2018.github.io/streaming-lakehouse-contracts/og-preview.png">
+<meta property="og:image" content="https://kharegarvit2018.github.io/streaming-lakehouse-contracts/og-preview.png?v=2">
+<meta property="og:image:alt" content="Streaming Payments Lakehouse and Data Contracts: schema contracts, event-time watermarks and point-in-time history that reconcile to the cent">
 <meta property="og:image:width" content="1200">
-<meta property="og:image:height" content="628">
+<meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:image" content="https://kharegarvit2018.github.io/streaming-lakehouse-contracts/og-preview.png">
+<meta name="twitter:image" content="https://kharegarvit2018.github.io/streaming-lakehouse-contracts/og-preview.png?v=2">
 <style>
   :root {
     --bg: #f8fafc;
@@ -148,6 +150,7 @@
   .svg-box svg {
     display: block;
     width: 100%;
+    min-width: 1000px;
     height: auto;
   }
   table {
@@ -197,164 +200,245 @@
     font-size: 13px;
     color: var(--muted);
   }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: .01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: .01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+  @media (max-width: 480px) {
+    .wrap { padding: 0 12px; }
+    .tabs button { font-size: 12.5px; padding: 5px 9px; }
+  }
+  /* UX: skip link, diagram expand dialog, print layout */
+  .skip-link { position: absolute; left: 8px; top: -56px; background: #0f172a; color: #fff; padding: 8px 14px; border-radius: 6px; z-index: 100; font-size: 14px; }
+  .skip-link:focus { top: 8px; }
+  .dgm-btn { display: block; margin: 0 0 6px auto; font: inherit; font-size: 13px; font-weight: 600; padding: 4px 12px; min-height: 28px; color: #0f172a; background: #fff; border: 1px solid #94a3b8; border-radius: 6px; cursor: pointer; }
+  .dgm-btn:hover { background: #f1f5f9; }
+  .dgm-btn:focus-visible, .dgm-close:focus-visible { outline: 3px solid #eab308; outline-offset: 2px; }
+  dialog.dgm-dialog { width: 96vw; max-width: none; height: 92vh; max-height: none; padding: 0; border: 1px solid #94a3b8; border-radius: 10px; background: #fff; color: #0f172a; overflow: hidden; }
+  dialog.dgm-dialog[open] { display: flex; flex-direction: column; }
+  dialog.dgm-dialog::backdrop { background: rgba(15, 23, 42, .6); }
+  .dgm-bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid #e2e8f0; font-size: 14px; }
+  .dgm-close { font: inherit; font-size: 13px; font-weight: 600; padding: 4px 14px; min-height: 28px; color: #0f172a; background: #fff; border: 1px solid #94a3b8; border-radius: 6px; cursor: pointer; }
+  .dgm-body { flex: 1; overflow: auto; padding: 12px; background: #fff; }
+  @media print {
+    [role="tablist"], .skip-link, .dgm-btn, dialog.dgm-dialog { display: none !important; }
+    .panel { display: block !important; break-inside: avoid-page; }
+    .diagram-frame, .svg-box { overflow: visible !important; }
+    .diagram-frame svg, .svg-box svg { min-width: 0 !important; width: 100% !important; }
+    header, .tag, .card { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  }
+/* dg:css */
+  /* dg: generated architecture diagrams */
+  svg.dg { display: block; width: 100%; min-width: 1080px; height: auto; }
+  svg.dg + svg.dg { margin-top: 20px; }
+  svg.dg text { font-kerning: normal; }
+  svg.dg .dg-n, svg.dg .dg-e, svg.dg .dg-el { transition: opacity .15s ease; }
+  svg.dg.dg-focus .dg-n:not(.dg-hl), svg.dg.dg-focus .dg-e:not(.dg-hl), svg.dg.dg-focus .dg-el:not(.dg-hl) { opacity: .26; }
+  /* /dg:css */
+  .tbl-scroll { overflow-x: auto; max-width: 100%; }
+/* site:css */
+  /* ===== site: shared portfolio look (scoped to body.site) ===== */
+  body.site { --accent:#1d4ed8; --accent-2:#2563eb; --accent-soft:#eff6ff; --accent-ink:#1e3a8a; --accent-lite:#93c5fd; --glow:rgba(37,99,235,.50); --btn:#2563eb;
+    --brand:var(--accent); --brand-dark:var(--accent-ink); --brand-soft:var(--accent-soft);
+    --surface:#ffffff; --canvas:#f6f8fc; --ink:#0f172a; --muted:#475569; --line:#cbd5e1; --line-soft:#e2e8f0;
+    --shadow-sm:0 1px 2px rgba(15,23,42,.05); --shadow-md:0 1px 2px rgba(15,23,42,.04),0 12px 32px -18px rgba(15,23,42,.28);
+    background:var(--canvas); color:var(--ink); font:16px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; -webkit-font-smoothing:antialiased; }
+  body.site-nl2sql { --accent:#6d28d9; --accent-2:#7c3aed; --accent-soft:#f5f3ff; --accent-ink:#4c1d95; --accent-lite:#c4b5fd; --glow:rgba(124,58,237,.50); --btn:#6d28d9; }
+  body.site-streaming { --accent:#0f766e; --accent-2:#0d9488; --accent-soft:#f0fdfa; --accent-ink:#134e4a; --accent-lite:#5eead4; --glow:rgba(20,184,166,.42); --btn:#0f766e; }
+  body.site a { color: var(--accent); }
+  body.site .wrap { max-width: 1180px; padding-left: 24px; padding-right: 24px; }
+  body.site ::selection { background: var(--accent-lite); color: #0b1220; }
+
+  /* hero */
+  body.site header.hero { position:relative; overflow:hidden; color:#fff; padding:42px 0 34px; border:0;
+    background: radial-gradient(900px 420px at 90% -12%, var(--glow), transparent 62%), radial-gradient(640px 360px at -8% 112%, rgba(255,255,255,.08), transparent 60%), linear-gradient(160deg,#0a1020 0%,#0f1b33 58%,#12213f 100%); }
+  body.site header.hero::before { content:""; position:absolute; inset:0; pointer-events:none; opacity:.9;
+    background-image: radial-gradient(rgba(255,255,255,.11) 1px, transparent 1.3px); background-size: 28px 28px; -webkit-mask-image: linear-gradient(180deg,#000,transparent 88%); mask-image: linear-gradient(180deg,#000,transparent 88%); }
+  body.site .hero-grid { position:relative; display:grid; grid-template-columns:minmax(0,1.3fr) minmax(0,1fr); gap:40px 48px; align-items:center; }
+  body.site .hero .eyebrow { display:inline-block; max-width:100%; margin:0; color:var(--accent-lite); background:rgba(255,255,255,.07); border:1px solid rgba(255,255,255,.16); padding:6px 14px; border-radius:999px; font-size:12px; font-weight:700; letter-spacing:.09em; text-transform:uppercase; }
+  body.site .hero h1 { font-size:clamp(32px,4.3vw,52px); line-height:1.05; letter-spacing:-.028em; font-weight:800; margin:14px 0 12px; color:#fff; text-wrap:balance; }
+  body.site .hero .lead { font-size:17.5px; line-height:1.58; color:#cbd5e1; max-width:62ch; margin:0; }
+  body.site .hero .lead code { background:rgba(255,255,255,.10); color:#e2e8f0; border-radius:6px; padding:1px 6px; font-size:.9em; }
+  body.site .hero-cta { display:flex; flex-wrap:wrap; gap:10px; margin:24px 0 0; }
+  body.site .hero .btn { display:inline-flex; align-items:center; gap:8px; padding:10px 16px; border-radius:12px; font-weight:650; font-size:14px; line-height:1.2; color:#e8eef9; background:rgba(255,255,255,.07); border:1px solid rgba(255,255,255,.20); transition:background .15s,transform .15s; }
+  body.site .hero .btn:hover { background:rgba(255,255,255,.14); text-decoration:none; transform:translateY(-1px); }
+  body.site .hero .btn-primary { background:var(--btn); border-color:transparent; color:#fff; box-shadow:0 10px 28px -10px var(--glow); }
+  body.site .hero .btn-primary:hover { filter:brightness(1.1); background:var(--btn); }
+  body.site .chips { display:flex; flex-wrap:wrap; gap:8px; list-style:none; margin:0; padding:0; }
+  body.site .chips li { font-size:12.5px; font-weight:600; color:#c9d5e8; border:1px solid rgba(255,255,255,.16); border-radius:999px; padding:4px 11px; background:rgba(255,255,255,.04); }
+  body.site .kpi-grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; list-style:none; margin:0; padding:0; }
+  body.site .kpi-grid li { background:linear-gradient(160deg,rgba(255,255,255,.11),rgba(255,255,255,.03)); border:1px solid rgba(255,255,255,.16); border-radius:20px; padding:20px 20px 18px; box-shadow:0 18px 40px -26px rgba(0,0,0,.7); }
+  body.site .kpi-grid strong { display:block; font-size:clamp(19px,1.8vw,23px); line-height:1.2; font-weight:800; color:var(--accent-lite); letter-spacing:-.01em; }
+  body.site .kpi-grid span { display:block; margin-top:8px; font-size:14px; line-height:1.4; color:#b3c0d6; }
+  body.site .hero .subtitle { margin:12px 0 0; max-width:62ch; font-size:clamp(18px,1.9vw,22px); line-height:1.35; font-weight:650; color:var(--accent-lite); letter-spacing:-.005em; }
+  body.site .hero-side { display:grid; gap:16px; align-content:center; }
+  body.site .hero-foot { margin:0; font-size:13px; color:#9fb0c8; }
+
+  /* sticky tab bar (AML, NL2SQL: nav.tabs-bar; streaming is converted to the same markup) */
+  body.site nav.tabs-bar { position:sticky; top:0; z-index:30; background:rgba(255,255,255,.88); -webkit-backdrop-filter:saturate(1.5) blur(12px); backdrop-filter:saturate(1.5) blur(12px); border-bottom:1px solid var(--line-soft); }
+  body.site .tabs-inner { display:flex; flex-wrap:nowrap; align-items:stretch; gap:6px; padding-top:0; padding-bottom:0; overflow-x:auto; scrollbar-width:none; }
+  body.site .tabs-inner::-webkit-scrollbar { display:none; }
+  body.site nav.tabs-bar [role="tablist"] { display:flex !important; flex-wrap:nowrap !important; gap:2px !important; }
+  body.site .tab-btn { flex:0 0 auto; position:relative; border:0; border-radius:0; background:none; padding:16px 15px 15px; font:inherit; font-size:14.5px; font-weight:650; color:var(--muted); white-space:nowrap; cursor:pointer; }
+  body.site .tab-btn:hover { color:var(--ink); background:none; }
+  body.site .tab-btn[aria-selected="true"] { color:var(--accent); background:none; }
+  body.site .tab-btn[aria-selected="true"]::after { content:""; position:absolute; left:10px; right:10px; bottom:0; height:3px; border-radius:3px 3px 0 0; background:var(--accent-2); }
+  body.site .tab-spacer { flex:1 1 12px; }
+  body.site .mode-btn { align-self:center; flex:0 0 auto; white-space:nowrap; font:inherit; font-size:13px; font-weight:650; color:var(--accent); background:var(--accent-soft); border:1px solid transparent; border-radius:999px; padding:6px 14px; cursor:pointer; }
+  body.site .mode-btn:hover, body.site .mode-btn[aria-pressed="true"] { background:var(--accent); color:#fff; }
+
+  /* sections */
+  body.site main { padding-top:40px; padding-bottom:72px; }
+  body.site .panel > h2 { display:flex; align-items:center; gap:12px; font-size:clamp(24px,2.6vw,31px); line-height:1.2; letter-spacing:-.018em; font-weight:800; border:0; padding:0; margin:6px 0 8px; color:var(--ink); text-wrap:balance; }
+  body.site .panel > h2::before { content:""; flex:0 0 auto; width:7px; height:30px; border-radius:4px; background:linear-gradient(var(--accent-2),var(--accent-lite)); }
+  body.site .card > h2 { font-size:22px; line-height:1.25; font-weight:800; letter-spacing:-.012em; margin:0 0 6px; text-wrap:balance; }
+  body.site .nb { white-space:nowrap; }
+  body.site .card > h2 + .sub + .svg-box .dg-fig-title { display:none; }
+  body.site .card > h2 + .sub + .svg-box .dg-fig-bar { justify-content:flex-end; padding-bottom:8px; }
+  body.site .sub { color:var(--muted); font-size:16.5px; line-height:1.6; max-width:78ch; margin:0 0 22px; }
+  body.site h3 { font-size:19px; font-weight:750; letter-spacing:-.01em; margin:30px 0 12px; }
+  body.site code { font-size:.88em; background:#eef2f7; color:#1e293b; border-radius:6px; padding:1px 6px; }
+
+  /* cards, notices, frames */
+  body.site .card, body.site dl.adr { background:var(--surface); border:1px solid var(--line-soft); border-radius:18px; box-shadow:var(--shadow-md); padding:22px 24px; margin:0 0 20px; }
+  body.site dl.adr dt { font-size:17px; font-weight:750; margin:0 0 6px; }
+  body.site dl.adr { border-left:5px solid var(--accent-2); }
+  body.site .notice { background:linear-gradient(90deg,#fffbeb,#fffdf5); border:1px solid #fde68a; border-left:5px solid #f59e0b; border-radius:14px; padding:14px 18px; margin:0 0 26px; color:#3f2d0a; box-shadow:var(--shadow-sm); }
+  body.site .diagram-frame, body.site .svg-box { background:var(--surface); border:1px solid var(--line-soft); border-radius:18px; box-shadow:var(--shadow-md); padding:16px; margin:16px 0 22px; overflow:visible; }
+  body.site .diagram-caption { margin-top:12px; padding:12px 14px; border:0; border-radius:12px; background:var(--accent-soft); color:#1f2a44; font-size:14.5px; }
+  body.site .dg-fig { margin:0 0 6px; }
+  body.site .dg-fig + .dg-fig { margin-top:22px; padding-top:18px; border-top:1px dashed var(--line); }
+  body.site .dg-fig-bar { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:0 2px 12px; }
+  body.site .dg-fig-title { font-size:14px; font-weight:700; color:var(--ink); letter-spacing:-.005em; min-width:0; }
+  body.site .dg-fig-title::before { content:"Diagram"; margin-right:10px; padding:3px 9px; border-radius:999px; background:var(--accent-soft); color:var(--accent-ink); font-size:11px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; vertical-align:1px; }
+  body.site .dg-expand { flex:0 0 auto; display:inline-flex; align-items:center; gap:6px; font:inherit; font-size:13px; font-weight:650; color:var(--accent); background:#fff; border:1px solid var(--line); border-radius:10px; padding:6px 12px; cursor:pointer; }
+  body.site .dg-expand::before { content:"\2922"; font-size:15px; line-height:1; }
+  body.site .dg-expand:hover { background:var(--accent-soft); border-color:var(--accent-2); }
+  body.site .dg-fig-scroll { overflow-x:auto; border-radius:12px; }
+  body.site .dgm-btn { display:none; }
+
+  /* tables */
+  body.site .table-wrap, body.site .tbl-scroll { background:var(--surface); border:1px solid var(--line-soft); border-radius:16px; box-shadow:var(--shadow-md); overflow:auto; margin:14px 0 26px; max-width:100%; }
+  body.site table { border-collapse:separate; border-spacing:0; width:100%; font-size:14.5px; }
+  body.site th { position:sticky; top:0; z-index:1; background:var(--accent-soft); color:var(--accent-ink); font-size:12px; font-weight:800; letter-spacing:.07em; text-transform:uppercase; text-align:left; padding:13px 16px; border-bottom:1px solid var(--line-soft); white-space:nowrap; }
+  body.site td { padding:13px 16px; border-bottom:1px solid var(--line-soft); vertical-align:top; background:transparent; }
+  body.site tbody tr:nth-child(even) td { background:#fafbfe; }
+  body.site tbody tr:hover td { background:var(--accent-soft); }
+  body.site tbody tr:last-child td { border-bottom:0; }
+  body.site td:first-child { font-weight:600; }
+  body.site .tag, body.site .badge { display:inline-block; border-radius:999px; padding:2px 10px; font-size:12px; font-weight:750; line-height:1.6; letter-spacing:.01em; }
+
+  /* code blocks */
+  body.site pre { position:relative; margin:14px 0 24px; padding:44px 20px 18px; background:linear-gradient(180deg,#0b1220,#101b30); color:#e2e8f0; border:1px solid #1e293b; border-radius:16px; box-shadow:var(--shadow-md); overflow:auto; font-size:13.5px; line-height:1.6; }
+  body.site pre::before { content:""; position:absolute; top:16px; left:18px; width:11px; height:11px; border-radius:50%; background:#fb7185; box-shadow:19px 0 #fbbf24, 38px 0 #34d399; }
+  body.site pre code { background:none; color:inherit; padding:0; font-size:inherit; }
+  body.site .copy-btn { position:absolute; top:9px; right:12px; font:inherit; font-size:12px; font-weight:650; color:#cbd5e1; background:rgba(255,255,255,.08); border:1px solid rgba(255,255,255,.16); border-radius:8px; padding:4px 10px; cursor:pointer; }
+  body.site .copy-btn:hover { background:rgba(255,255,255,.16); }
+
+  /* footer + back to top */
+  body.site footer { background:linear-gradient(180deg,#0b1220,#0a1020); color:#9fb0c8; padding:34px 0 40px; margin-top:24px; font-size:14px; border:0; }
+  body.site footer a { color:var(--accent-lite); }
+  body.site footer code { background:rgba(255,255,255,.08); color:#cbd5e1; }
+  body.site .to-top { position:fixed; right:22px; bottom:22px; z-index:40; width:44px; height:44px; border-radius:50%; border:1px solid var(--line); background:#fff; color:var(--accent); box-shadow:var(--shadow-md); font-size:18px; cursor:pointer; opacity:0; pointer-events:none; transition:opacity .2s; }
+  body.site .to-top.show { opacity:1; pointer-events:auto; }
+  body.site [id] { scroll-margin-top:84px; }
+
+  @media (max-width: 980px) {
+    body.site .hero-grid { grid-template-columns:1fr; gap:32px; }
+    body.site header.hero { padding:36px 0 30px; }
+  }
+  @media (max-width: 560px) {
+    body.site .wrap { padding-left:16px; padding-right:16px; }
+    body.site .kpi-grid li { padding:16px; border-radius:16px; }
+    body.site .hero .lead { font-size:16.5px; }
+    body.site .hero-side .chips { display:none; }
+    body.site header.hero { padding:30px 0 26px; }
+    body.site .dg-fig-title::before { display:none; }
+    body.site th, body.site td { padding:11px 12px; }
+  }
+
+  /* ===== client-demo story section (why, what, how, benefits, stack, cloud mapping) ===== */
+  body.site .story { padding:6px 0 8px; }
+  body.site .story h2 { font-size:clamp(23px,2.5vw,30px); line-height:1.15; letter-spacing:-.02em; font-weight:800; margin:46px 0 12px; border:0; padding:0; }
+  body.site .story-pair { display:grid; grid-template-columns:1fr 1fr; gap:22px; margin-top:40px; }
+  body.site .story-card { background:var(--surface); border:1px solid var(--line-soft); border-top:4px solid var(--accent); border-radius:22px; padding:26px 28px 24px; box-shadow:var(--shadow-md); }
+  body.site .story-card.problem { border-top-color:#e11d48; }
+  body.site .story-card .kicker { margin:0; font-size:12px; font-weight:800; letter-spacing:.1em; text-transform:uppercase; color:var(--accent); }
+  body.site .story-card.problem .kicker { color:#be123c; }
+  body.site .story-card h2 { margin:8px 0 10px; font-size:clamp(20px,2vw,25px); }
+  body.site .story-card p { margin:0; line-height:1.6; }
+  body.site .story-list { margin:14px 0 0; padding-left:20px; color:var(--muted); line-height:1.55; }
+  body.site .story-list li { margin:6px 0; }
+  body.site .steps { display:grid; grid-template-columns:repeat(auto-fit,minmax(168px,1fr)); gap:14px; list-style:none; margin:0; padding:0; counter-reset:step; }
+  body.site .steps li { position:relative; background:var(--surface); border:1px solid var(--line-soft); border-radius:18px; padding:18px 16px 16px; box-shadow:var(--shadow-md); }
+  body.site .steps li::before { counter-increment:step; content:counter(step); display:grid; place-items:center; width:30px; height:30px; margin-bottom:10px; border-radius:50%; background:var(--accent); color:#fff; font-weight:800; font-size:14px; }
+  body.site .steps strong { display:block; font-size:16.5px; }
+  body.site .steps span { display:block; margin-top:4px; font-size:14px; line-height:1.45; color:var(--muted); }
+  body.site .benefits { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:16px; }
+  body.site .benefit { background:var(--surface); border:1px solid var(--line-soft); border-radius:20px; padding:22px 22px 20px; box-shadow:var(--shadow-md); }
+  body.site .benefit h3 { margin:0 0 6px; font-size:18px; }
+  body.site .benefit p { margin:0; font-size:15px; line-height:1.55; color:var(--muted); }
+  body.site .stack-groups { display:grid; gap:12px; }
+  body.site .stack-group { display:grid; grid-template-columns:190px 1fr; gap:10px 16px; align-items:center; }
+  body.site .stack-group b { font-size:14px; }
+  body.site .stack-chips { display:flex; flex-wrap:wrap; gap:8px; list-style:none; margin:0; padding:0; }
+  body.site .stack-chips li { font-size:13.5px; font-weight:650; background:var(--surface); border:1px solid var(--line); border-radius:999px; padding:5px 13px; }
+  body.site .story-note { margin:0 0 14px; color:var(--muted); }
+  body.site .deep-head { margin-top:8px; padding-top:6px; scroll-margin-top:12px; }
+  body.site table.gcp-map th[scope="row"] { white-space:nowrap; }
+  @media (max-width: 800px) { body.site .story-pair { grid-template-columns:1fr; } body.site .stack-group { grid-template-columns:1fr; } body.site table.gcp-map th[scope="row"] { white-space:normal; } }
+  @media print {
+    body.site header.hero { background:#fff !important; color:#000; padding:16px 0; }
+    body.site header.hero::before, body.site .to-top, body.site .copy-btn, body.site .dg-expand, body.site .skip-link { display:none !important; }
+    body.site .hero h1, body.site .hero .lead, body.site .kpi-grid strong, body.site .kpi-grid span { color:#000 !important; }
+    /* the sticky tab bar is screen navigation; all panels print in sequence */
+    body.site nav.tabs-bar, body.site nav.tabs-bar [role="tablist"] { display:none !important; }
+    /* browsers drop backgrounds when printing, so nothing may rely on light-on-dark text */
+    body.site { background:#fff; }
+    body.site .hero .eyebrow, body.site .hero .btn, body.site .chips li, body.site .kpi-grid li { color:#111 !important; background:none !important; border:1px solid #94a3b8 !important; box-shadow:none !important; }
+    body.site .hero-foot, body.site .hero .btn-primary { color:#334155 !important; }
+    body.site .hero .btn-primary { border-color:#94a3b8; }
+    body.site code, body.site .hero code, body.site h2 code, body.site h3 code { background:#f1f5f9 !important; color:#111 !important; border:1px solid #e2e8f0; }
+    body.site pre { background:#fff !important; color:#111 !important; border:1px solid #94a3b8; padding:12px 14px; white-space:pre-wrap; overflow:visible; break-inside:avoid; box-shadow:none; }
+    body.site pre::before { display:none; }
+    body.site footer { background:#fff !important; color:#334155 !important; border-top:1px solid #cbd5e1; margin-top:12px; padding:14px 0 0; }
+    body.site footer a { color:#0f172a; }
+    body.site footer code { background:#f1f5f9; color:#111; }
+    body.site figure.dg-fig, body.site .card, body.site .story-card, body.site .steps li, body.site .benefit { break-inside:avoid; box-shadow:none; }
+    body.site .steps li::before { background:none; color:#111; border:1px solid #94a3b8; }
+    body.site .story-card .kicker, body.site .story-card.problem .kicker { color:#111; }
+    body.site .hero .subtitle { color:#334155 !important; }
+    body.site .tbl-scroll, body.site .table-wrap { overflow:visible !important; }
+    body.site .dg-fig-scroll { overflow:visible !important; }
+    body.site svg.dg { min-width:0 !important; width:100% !important; height:auto !important; }
+  }
+  /* /site:css */
 </style>
 </head>
-<body>
-<header>
-  <div class="wrap">
-    <p class="eyebrow">AegisPay Reference Architecture · Streaming, Open Lakehouse &amp; Data Contracts</p>
-    <h1>Streaming Payments Lakehouse, Data Contracts &amp; dbt SCD2 Marts</h1>
-    <p class="lead">Closes the production seam between at-least-once Kafka-style event streams, producer schema contracts, <code>120s</code> event-time watermarks, Iceberg-style v2 (PyArrow) tables, bitemporal <code>dbt</code> SCD Type-2 joins, and multi-cloud SQL/Terraform parity.</p>
-    <div class="meta-strip">
-      <span>Chaos Gate: <strong>12 / 12 PASS</strong></span>
-      <span>6-Currency Cent Drift: <strong>0 minor units</strong></span>
-      <span>5% Replay Duplicates: <strong>0 double-settled</strong></span>
-      <span>SQL Dialects: <strong>Snowflake · Databricks · BigQuery (3/3)</strong></span>
-      <span>Hermetic Pytest: <strong>99.6% coverage</strong></span>
-    </div>
-    <nav class="doc-links" aria-label="Repository documents">
-      <a href="https://github.com/kharegarvit2018/streaming-lakehouse-contracts">GitHub Repository</a>
-      <a href="./HLD.md">High-Level Design (HLD.md)</a>
-      <a href="./LLD.md">Low-Level Design (LLD.md)</a>
-      <a href="./ADR.md">6 Architecture Decisions (ADR.md)</a>
-      <a href="./TOPICS.md">24-Topic Cloud Rosetta (TOPICS.md)</a>
-    </nav>
-  </div>
-</header>
+<body class="site site-streaming">
+<a class="skip-link" href="#main-content">Skip to content</a>
+<!-- site:hero:begin --><header class="hero"><div class="wrap hero-grid"><div class="hero-copy"><p class="eyebrow">AegisPay Reference Architecture · Streaming &amp; Data Contracts</p><h1>Streaming Payments Lakehouse &amp; Data Contracts</h1><p class="subtitle">A reference design for handling late, duplicate and changing payment data, with totals that reconcile to the cent.</p><p class="lead">Payment streams are messy: messages arrive twice and out of order, schemas change mid-flight, and a merchant&#x27;s fee tier today is not what it was last quarter. This reference design shows how to stop bad data at the door, handle late and duplicate events by rule, and keep every currency adding up exactly.</p><div class="hero-cta" aria-label="Links"><a class="btn btn-primary" href="https://github.com/kharegarvit2018/streaming-lakehouse-contracts">View on GitHub</a><a class="btn" href="https://github.com/kharegarvit2018/streaming-lakehouse-contracts/blob/main/docs/HLD.md">High-Level Design (HLD.md)</a><a class="btn" href="https://github.com/kharegarvit2018/streaming-lakehouse-contracts/blob/main/docs/LLD.md">Low-Level Design (LLD.md)</a><a class="btn" href="https://github.com/kharegarvit2018/streaming-lakehouse-contracts/blob/main/docs/ADR.md">6 Architecture Decisions (ADR.md)</a><a class="btn" href="https://github.com/kharegarvit2018/streaming-lakehouse-contracts/blob/main/docs/TOPICS.md">24-Topic Cloud Rosetta (TOPICS.md)</a></div></div><div class="hero-side"><ul class="kpi-grid" aria-label="At a glance"><li><strong>Contracts first</strong><span>Schema contracts reject bad events before compute.</span></li><li><strong>Late-data rules</strong><span>A 120 s watermark sends stragglers to quarantine; a clock ceiling stops one bad timestamp from moving it.</span></li><li><strong>Exact money</strong><span>Integer minor units; every event lands in exactly one bucket.</span></li><li><strong>Maps to GCP</strong><span>Pub/Sub, Dataflow and BigQuery concepts are mapped.</span></li></ul><ul class="chips" aria-label="Technology"><li>Python</li><li>Kafka-style event log (Pub/Sub on GCP)</li><li>Iceberg-style tables (BigLake on GCP)</li><li>dbt</li><li>sqlglot</li></ul><p class="hero-foot">SQL models transpile to Snowflake, Databricks and BigQuery dialects.</p></div></div></header><!-- site:hero:end -->
 
-<main class="wrap">
-  <div class="tabs" role="tablist" aria-label="Architecture sections">
-    <button role="tab" id="tab-arch" aria-controls="panel-arch" aria-selected="true">1. Zoned Architecture SVGs (3)</button>
-    <button role="tab" id="tab-evals" aria-controls="panel-evals" aria-selected="false">2. 12 Chaos Invariants (S-01..S-12)</button>
-    <button role="tab" id="tab-clouds" aria-controls="panel-clouds" aria-selected="false">3. AWS vs Databricks vs GCP Mapping</button>
-    <button role="tab" id="tab-sql" aria-controls="panel-sql" aria-selected="false">4. Bitemporal SCD2 &amp; Transpiled SQL</button>
-  </div>
+<!-- site:story:begin --><section class="story" id="overview" aria-label="Overview"><div class="wrap"><div class="story-pair"><div class="story-card problem"><p class="kicker">The problem</p><h2>Real payment data is not clean</h2><p>Most example pipelines assume tidy, ordered files, which hides the hard part. In a clearing system, three problems show up at the same time:</p><ul class="story-list"><li>Late and out-of-order events corrupt time windows, and schemas change without warning.</li><li>Replays can settle the same payment twice.</li><li>Joining a merchant as it is today applies today&#x27;s fee tier to last quarter&#x27;s settlements.</li></ul></div><div class="story-card solution"><p class="kicker">What it does</p><h2>Contracts at the door, rules for time, history kept</h2><p>Events pass a schema contract before any compute. A 120-second event-time watermark places late events in their true window and quarantines stragglers. Replays are dropped by an idempotency ledger, tables keep snapshots for time travel, and merchant history is stored with validity dates so joins use the attributes as they were.</p><ul class="story-list"><li>A deterministic reference you can run on a laptop.</li><li>SQL models are transpiled to Snowflake, Databricks and BigQuery dialects (parsed, not executed).</li></ul></div></div><h2>How it works</h2><ol class="steps"><li><strong>Sources</strong><span>Payment events, FX rates and merchant changes</span></li><li><strong>Contract gate</strong><span>Schema and Luhn checks, card-number tokens, quarantine queue</span></li><li><strong>Compute</strong><span>Event-time watermark and de-duplication</span></li><li><strong>Lakehouse tables</strong><span>Bronze and silver tables with snapshots and compaction</span></li><li><strong>Serving</strong><span>Point-in-time marts, in three SQL dialects</span></li></ol><h2>What you get</h2><div class="benefits"><div class="benefit"><h3>Bad data is stopped early</h3><p>Breaking schema changes are rejected and poison events go to a quarantine queue.</p></div><div class="benefit"><h3>No double-counting</h3><p>Replayed payments with the same id are dropped, and a restart skips batches that already committed, so a settlement is not counted twice.</p></div><div class="benefit"><h3>Money reconciles</h3><p>Every event lands in one bucket (silver, quarantine or late), so each currency balances to the cent.</p></div><div class="benefit"><h3>History stays accurate</h3><p>Point-in-time joins use the merchant&#x27;s fee tier in force on the payment date.</p></div></div><h2>Built with</h2><div class="stack-groups"><div class="stack-group"><b>Streaming and contracts</b><ul class="stack-chips"><li>Python</li><li>Kafka-style event log (in-process)</li><li>JSON schema contracts</li><li>Card-number tokenization (HMAC, key from the environment)</li></ul></div><div class="stack-group"><b>Tables and SQL</b><ul class="stack-chips"><li>Iceberg-style snapshot tables on Parquet (PyArrow)</li><li>dbt models (valid-time SCD Type 2)</li><li>sqlglot</li><li>PySpark adapter</li></ul></div><div class="stack-group"><b>Infrastructure</b><ul class="stack-chips"><li>Terraform reference modules</li><li>Docker Compose</li></ul></div></div><h2>On Google Cloud</h2><p class="story-note">Each part of the reference design maps to a Google Cloud service. The local version runs with no cloud account.</p><div class="tbl-scroll"><table class="gcp-map"><thead><tr><th scope="col">Part</th><th scope="col">In this reference design</th><th scope="col">On Google Cloud</th></tr></thead><tbody><tr><th scope="row">Event log and ordering</th><td>In-process Kafka-style log</td><td>Pub/Sub (ordering keys give per-key order within a region)</td></tr><tr><th scope="row">Schema contracts</th><td>JSON schema, backward-compatibility check</td><td>Pub/Sub topic schemas (Avro or Protobuf)</td></tr><tr><th scope="row">Watermarks and lateness</th><td>120 s event-time watermark</td><td>Dataflow (Beam) event-time windows, watermarks and allowed lateness</td></tr><tr><th scope="row">Quarantine queue</th><td>Dead-letter table</td><td>Dataflow side output to a BigQuery dead-letter table</td></tr><tr><th scope="row">Card-number protection</th><td>HMAC-SHA256 tokens</td><td>Cloud KMS with Sensitive Data Protection (Cloud DLP)</td></tr><tr><th scope="row">Dimension feeds</th><td>Merchant change feed</td><td>Datastream (database CDC) to BigQuery</td></tr><tr><th scope="row">Lakehouse tables</th><td>Iceberg-style snapshots over Parquet</td><td>BigLake Iceberg tables and BigQuery</td></tr></tbody></table></div><div class="deep-head" id="deep-dive"><h2>Explore the full design</h2><p class="story-note">Interactive architecture diagrams, high-level and low-level design, and the decisions behind them.</p></div></div></section><!-- site:story:end -->
+<nav class="tabs-bar" aria-label="Sections"><div class="wrap tabs-inner"><div role="tablist" aria-label="Architecture sections">
+    <button class="tab-btn" role="tab" id="tab-arch" aria-controls="panel-arch" aria-selected="true">1. Zoned Architecture SVGs (3)</button>
+    <button class="tab-btn" role="tab" id="tab-evals" aria-controls="panel-evals" aria-selected="false">2. 14 Chaos Scenarios (S-01..S-14)</button>
+    <button class="tab-btn" role="tab" id="tab-clouds" aria-controls="panel-clouds" aria-selected="false">3. AWS vs Databricks vs GCP Mapping</button>
+    <button class="tab-btn" role="tab" id="tab-sql" aria-controls="panel-sql" aria-selected="false">4. Valid-time SCD2 &amp; Transpiled SQL</button>
+  </div></div></nav>
+<main id="main-content" tabindex="-1" class="wrap">
+  
 
   <section id="panel-arch" class="panel active" role="tabpanel" aria-labelledby="tab-arch">
     <div class="card">
       <h2>Diagram 1 — End-to-End 5-Zone Streaming Lakehouse &amp; Contract Architecture</h2>
       <p class="sub">Strict Left-to-Right data flow across five explicit trust &amp; processing zones, anchored by a cross-cutting reconciliation, observability, and Terraform IaC substrate.</p>
       <div class="svg-box">
-        <svg viewBox="0 0 1120 430" role="img" aria-label="5-zone left-to-right streaming lakehouse architecture diagram">
-          <defs>
-            <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-              <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155"/>
-            </marker>
-            <marker id="arrRed" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-              <path d="M 0 1 L 10 5 L 0 9 z" fill="#b91c1c"/>
-            </marker>
-          </defs>
-
-          <!-- Zone 1 -->
-          <rect x="14" y="16" width="196" height="314" rx="10" fill="#f0fdfa" stroke="#14b8a6" stroke-width="1.6"/>
-          <rect x="14" y="16" width="196" height="30" rx="10" fill="#0f766e"/>
-          <text x="112" y="36" text-anchor="middle" fill="#ffffff" font-size="11.5" font-weight="700">ZONE 1 · SOURCES (SEED=42)</text>
-          <rect x="28" y="60" width="168" height="86" rx="7" fill="#ffffff" stroke="#99f6e4"/>
-          <text x="40" y="80" fill="#0f172a" font-size="12" font-weight="700">ISO 20022 &amp; Card Gen</text>
-          <text x="40" y="98" fill="#475569" font-size="11">• 6 CCYs (integer minor units)</text>
-          <text x="40" y="114" fill="#475569" font-size="11">• 8% jitter · 2% &gt;120s late</text>
-          <text x="40" y="130" fill="#475569" font-size="11">• 5% replays · 1% poison</text>
-          <rect x="28" y="162" width="168" height="74" rx="7" fill="#ffffff" stroke="#99f6e4"/>
-          <text x="40" y="182" fill="#0f172a" font-size="12" font-weight="700">Merchant Risk CDC</text>
-          <text x="40" y="200" fill="#475569" font-size="11">• 40 global merchants</text>
-          <text x="40" y="216" fill="#475569" font-size="11">• 12 mid-day tier/MDR shifts</text>
-          <rect x="28" y="250" width="168" height="64" rx="7" fill="#ffffff" stroke="#99f6e4"/>
-          <text x="40" y="270" fill="#0f172a" font-size="12" font-weight="700">Daily FX Rates</text>
-          <text x="40" y="288" fill="#475569" font-size="11">• AED/INR/EUR/GBP/SGD→USD</text>
-          <text x="40" y="304" fill="#475569" font-size="11">• As-of rate_date &lt;= event_ts</text>
-
-          <!-- Zone 2 -->
-          <rect x="236" y="16" width="204" height="314" rx="10" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.6"/>
-          <rect x="236" y="16" width="204" height="30" rx="10" fill="#1d4ed8"/>
-          <text x="338" y="36" text-anchor="middle" fill="#ffffff" font-size="11.5" font-weight="700">ZONE 2 · CONTRACT &amp; INGRESS</text>
-          <rect x="250" y="60" width="176" height="76" rx="7" fill="#ffffff" stroke="#93c5fd"/>
-          <text x="262" y="80" fill="#0f172a" font-size="12" font-weight="700">In-Process Offset Log</text>
-          <text x="262" y="98" fill="#475569" font-size="11">• 4 partitions (SHA256 key)</text>
-          <text x="262" y="114" fill="#475569" font-size="11">• At-least-once offset replay</text>
-          <rect x="250" y="148" width="176" height="84" rx="7" fill="#ffffff" stroke="#93c5fd"/>
-          <text x="262" y="168" fill="#0f172a" font-size="12" font-weight="700">Schema Contract Gate</text>
-          <text x="262" y="186" fill="#475569" font-size="11">• BACKWARD v1→v2 check</text>
-          <text x="262" y="202" fill="#475569" font-size="11">• HMAC-SHA256 PAN tok_*</text>
-          <text x="262" y="218" fill="#475569" font-size="11">• Blocks v3 breaking rename</text>
-          <rect x="250" y="246" width="176" height="70" rx="7" fill="#fef2f2" stroke="#fca5a5"/>
-          <text x="262" y="266" fill="#991b1b" font-size="12" font-weight="700">DLQ Quarantine</text>
-          <text x="262" y="284" fill="#7f1d1d" font-size="11">• bronze.dlq_quarantine</text>
-          <text x="262" y="300" fill="#7f1d1d" font-size="11">• Poison + &gt;120s stragglers</text>
-
-          <!-- Zone 3 -->
-          <rect x="466" y="16" width="204" height="314" rx="10" fill="#eef2ff" stroke="#6366f1" stroke-width="1.6"/>
-          <rect x="466" y="16" width="204" height="30" rx="10" fill="#4338ca"/>
-          <text x="568" y="36" text-anchor="middle" fill="#ffffff" font-size="11.5" font-weight="700">ZONE 3 · STREAM COMPUTE</text>
-          <rect x="480" y="60" width="176" height="106" rx="7" fill="#ffffff" stroke="#a5b4fc"/>
-          <text x="492" y="80" fill="#0f172a" font-size="12" font-weight="700">Watermark Engine (120s)</text>
-          <text x="492" y="98" fill="#475569" font-size="11">• W(t) = max(event_ts) − 120s</text>
-          <text x="492" y="114" fill="#475569" font-size="11">• 1m tumbling &amp; 5m velocity</text>
-          <text x="492" y="130" fill="#475569" font-size="11">• Bounded payment_id dedup</text>
-          <text x="492" y="146" fill="#475569" font-size="11">• State TTL eviction</text>
-          <rect x="480" y="182" width="176" height="132" rx="7" fill="#ffffff" stroke="#a5b4fc"/>
-          <text x="492" y="202" fill="#0f172a" font-size="12" font-weight="700">Dual Execution Adapter</text>
-          <text x="492" y="222" fill="#475569" font-size="11">1. Hermetic Python Core</text>
-          <text x="492" y="238" fill="#475569" font-size="11">   (&lt;6s CI, zero JVM cost)</text>
-          <text x="492" y="258" fill="#475569" font-size="11">2. PySpark Structured Stream</text>
-          <text x="492" y="274" fill="#475569" font-size="11">   withWatermark + MERGE</text>
-          <text x="492" y="294" fill="#4338ca" font-size="11" font-weight="600">0 duplicate settlements</text>
-
-          <!-- Zone 4 -->
-          <rect x="696" y="16" width="196" height="314" rx="10" fill="#ecfdf5" stroke="#10b981" stroke-width="1.6"/>
-          <rect x="696" y="16" width="196" height="30" rx="10" fill="#047857"/>
-          <text x="794" y="36" text-anchor="middle" fill="#ffffff" font-size="11.5" font-weight="700">ZONE 4 · ICEBERG v2</text>
-          <rect x="710" y="60" width="168" height="80" rx="7" fill="#ffffff" stroke="#6ee7b7"/>
-          <text x="722" y="80" fill="#0f172a" font-size="12" font-weight="700">Bronze Iceberg v2</text>
-          <text x="722" y="98" fill="#475569" font-size="11">• Append Parquet + manifests</text>
-          <text x="722" y="114" fill="#475569" font-size="11">• Audit &amp; replay ledger</text>
-          <rect x="710" y="154" width="168" height="160" rx="7" fill="#ffffff" stroke="#6ee7b7"/>
-          <text x="722" y="174" fill="#0f172a" font-size="12" font-weight="700">Silver Cleared Iceberg</text>
-          <text x="722" y="194" fill="#475569" font-size="11">• ACID MERGE on payment_id</text>
-          <text x="722" y="212" fill="#475569" font-size="11">• Zero-rewrite v1→v2 schema</text>
-          <text x="722" y="230" fill="#475569" font-size="11">• AS OF snapshot time-travel</text>
-          <text x="722" y="248" fill="#475569" font-size="11">• Bin-pack file compaction</text>
-          <text x="722" y="272" fill="#047857" font-size="11" font-weight="600">format-version: 2 JSON</text>
-
-          <!-- Zone 5 -->
-          <rect x="918" y="16" width="188" height="314" rx="10" fill="#fff7ed" stroke="#f97316" stroke-width="1.6"/>
-          <rect x="918" y="16" width="188" height="30" rx="10" fill="#c2410c"/>
-          <text x="1012" y="36" text-anchor="middle" fill="#ffffff" font-size="11.5" font-weight="700">ZONE 5 · dbt &amp; SQLGLOT</text>
-          <rect x="932" y="60" width="160" height="132" rx="7" fill="#ffffff" stroke="#fdba74"/>
-          <text x="942" y="80" fill="#0f172a" font-size="12" font-weight="700">Gold Kimball Star Marts</text>
-          <text x="942" y="98" fill="#475569" font-size="11">• dim_merchant_scd2</text>
-          <text x="942" y="114" fill="#475569" font-size="11">• int_payments_pit_enriched</text>
-          <text x="942" y="130" fill="#475569" font-size="11">• fct_clearing_settlements</text>
-          <text x="942" y="146" fill="#475569" font-size="11">• fct_fraud_velocity_1m</text>
-          <text x="942" y="162" fill="#475569" font-size="11">• mart_psd3_liquidity</text>
-          <rect x="932" y="206" width="160" height="108" rx="7" fill="#ffffff" stroke="#fdba74"/>
-          <text x="942" y="226" fill="#0f172a" font-size="12" font-weight="700">Multi-Dialect AST Gate</text>
-          <text x="942" y="246" fill="#475569" font-size="11">• Snowflake SQL</text>
-          <text x="942" y="262" fill="#475569" font-size="11">• Databricks Spark SQL</text>
-          <text x="942" y="278" fill="#475569" font-size="11">• Google BigQuery SQL</text>
-          <text x="942" y="298" fill="#c2410c" font-size="11" font-weight="600">3 / 3 ASTs verified</text>
-
-          <!-- Orthogonal Directional Connectors -->
-          <line x1="196" y1="100" x2="248" y2="100" stroke="#334155" stroke-width="2" marker-end="url(#arr)"/>
-          <line x1="338" y1="136" x2="338" y2="146" stroke="#334155" stroke-width="2" marker-end="url(#arr)"/>
-          <line x1="338" y1="232" x2="338" y2="244" stroke="#b91c1c" stroke-width="1.8" marker-end="url(#arrRed)"/>
-          <line x1="426" y1="186" x2="454" y2="186" stroke="#334155" stroke-width="2"/>
-          <line x1="454" y1="186" x2="454" y2="112" stroke="#334155" stroke-width="2"/>
-          <line x1="454" y1="112" x2="478" y2="112" stroke="#334155" stroke-width="2" marker-end="url(#arr)"/>
-          <line x1="520" y1="166" x2="520" y2="174" stroke="#b91c1c" stroke-width="1.6"/>
-          <path d="M 480 154 L 458 154 L 458 282 L 428 282" fill="none" stroke="#b91c1c" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arrRed)"/>
-          <line x1="656" y1="112" x2="708" y2="112" stroke="#334155" stroke-width="2" marker-end="url(#arr)"/>
-          <line x1="656" y1="224" x2="708" y2="224" stroke="#334155" stroke-width="2" marker-end="url(#arr)"/>
-          <line x1="878" y1="224" x2="904" y2="224" stroke="#334155" stroke-width="2"/>
-          <line x1="904" y1="224" x2="904" y2="124" stroke="#334155" stroke-width="2"/>
-          <line x1="904" y1="124" x2="930" y2="124" stroke="#334155" stroke-width="2" marker-end="url(#arr)"/>
-          <line x1="1012" y1="192" x2="1012" y2="204" stroke="#334155" stroke-width="2" marker-end="url(#arr)"/>
-
-          <!-- Bottom Substrate Band -->
-          <rect x="14" y="346" width="1092" height="68" rx="10" fill="#0f172a" stroke="#14b8a6" stroke-width="1.6"/>
-          <text x="32" y="369" fill="#5eead4" font-size="11.5" font-weight="700">CROSS-CUTTING PLATFORM SUBSTRATE</text>
-          <text x="32" y="394" fill="#e2e8f0" font-size="12">1. Zero-Cent Conservation: Bronze == Silver + ReplayDups + DLQ == Gold (6 Currencies)</text>
-          <text x="545" y="394" fill="#e2e8f0" font-size="12">2. JSON Latency Telemetry · 3. Terraform IaC: AWS (MSK/S3/Glue) &amp; Databricks UC</text>
-        </svg>
+        <!-- dg:begin sl-arch --><figure class="dg-fig"><figcaption class="dg-fig-bar"><span class="dg-fig-title">End-to-end five-zone streaming lakehouse and contract architecture</span><button type="button" class="dg-expand" aria-haspopup="dialog">Expand</button></figcaption><div class="dg-fig-scroll"><svg class="dg" viewBox="0 0 1080 904" role="img" aria-labelledby="sl1-title sl1-desc" font-family="system-ui,-apple-system,&#x27;Segoe UI&#x27;,Roboto,&#x27;Helvetica Neue&#x27;,Arial,sans-serif"><title id="sl1-title">End-to-end five-zone streaming lakehouse and contract architecture</title><desc id="sl1-desc">Left to right: synthetic sources pass a schema contract gate at the producer edge, where card numbers are tokenized, and valid events are published to a partitioned offset log keyed by merchant; the 120 second watermark engine and Python core process them; late, poison and conflicting events go to a redacted DLQ quarantine; accepted batches are committed to Iceberg-style Silver tables with a run and batch marker, which feed the gold marts and a three-dialect SQL parse gate. Reference data joins at gold as-of. A cross-cutting substrate enforces zero-cent conservation, latency telemetry and Terraform reference code.</desc><defs><filter id="sl1-sh" x="-8%" y="-8%" width="116%" height="126%" color-interpolation-filters="sRGB"><feDropShadow dx="0" dy="1" stdDeviation="1.2" flood-color="#0f172a" flood-opacity=".10"/><feDropShadow dx="0" dy="5" stdDeviation="6" flood-color="#0f172a" flood-opacity=".07"/></filter><filter id="sl1-shs" x="-10%" y="-30%" width="120%" height="170%" color-interpolation-filters="sRGB"><feDropShadow dx="0" dy="1" stdDeviation="1" flood-color="#0f172a" flood-opacity=".14"/></filter><linearGradient id="sl1-bandg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0f172a"/><stop offset="1" stop-color="#172033"/></linearGradient><linearGradient id="sl1-zg-blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#dbeafe" stop-opacity=".75"/><stop offset=".32" stop-color="#eff6ff"/><stop offset="1" stop-color="#eff6ff" stop-opacity=".55"/></linearGradient><linearGradient id="sl1-zg-emerald" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d1fae5" stop-opacity=".75"/><stop offset=".32" stop-color="#ecfdf5"/><stop offset="1" stop-color="#ecfdf5" stop-opacity=".55"/></linearGradient><linearGradient id="sl1-zg-indigo" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e0e7ff" stop-opacity=".75"/><stop offset=".32" stop-color="#eef2ff"/><stop offset="1" stop-color="#eef2ff" stop-opacity=".55"/></linearGradient><linearGradient id="sl1-zg-orange" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffedd5" stop-opacity=".75"/><stop offset=".32" stop-color="#fff7ed"/><stop offset="1" stop-color="#fff7ed" stop-opacity=".55"/></linearGradient><linearGradient id="sl1-zg-rose" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe4e6" stop-opacity=".75"/><stop offset=".32" stop-color="#fff1f2"/><stop offset="1" stop-color="#fff1f2" stop-opacity=".55"/></linearGradient><linearGradient id="sl1-zg-teal" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ccfbf1" stop-opacity=".75"/><stop offset=".32" stop-color="#f0fdfa"/><stop offset="1" stop-color="#f0fdfa" stop-opacity=".55"/></linearGradient><marker id="sl1-ah-047857" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M1 1 L9 5 L1 9 Q3 5 1 1 z" fill="#047857"/></marker><marker id="sl1-ah-475569" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M1 1 L9 5 L1 9 Q3 5 1 1 z" fill="#475569"/></marker><marker id="sl1-ah-64748b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M1 1 L9 5 L1 9 Q3 5 1 1 z" fill="#64748b"/></marker><marker id="sl1-ah-e11d48" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M1 1 L9 5 L1 9 Q3 5 1 1 z" fill="#e11d48"/></marker><pattern id="sl1-grid" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="1" fill="#e2e8f0"/></pattern><symbol id="sl1-ic-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18v.5"/></symbol><symbol id="sl1-ic-chart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V4M4 20h16"/><path d="M8 16v-4M12 16V8M16 16v-6"/></symbol><symbol id="sl1-ic-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol><symbol id="sl1-ic-cloud" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18a4 4 0 0 1-.5-8A6 6 0 0 1 18 9a4.5 4.5 0 0 1 0 9z"/></symbol><symbol id="sl1-ic-code" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/></symbol><symbol id="sl1-ic-cpu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></symbol><symbol id="sl1-ic-db" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"/></symbol><symbol id="sl1-ic-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="sl1-ic-layers" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 12.5l9 5 9-5"/><path d="M3 17l9 5 9-5"/></symbol><symbol id="sl1-ic-scale" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M6 21h12"/><path d="M5 7h14"/><path d="M5 7l-3 7a3 3 0 0 0 6 0zM19 7l-3 7a3 3 0 0 0 6 0z"/></symbol><symbol id="sl1-ic-server" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></symbol><symbol id="sl1-ic-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></symbol><symbol id="sl1-ic-stream" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h8M3 18h8M3 12h14"/><path d="M14 8l4 4-4 4"/></symbol><symbol id="sl1-ic-table" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v16"/></symbol></defs><rect width="1080" height="904" rx="14" fill="url(#sl1-grid)"/><g class="dg-z" data-id="z1"><rect x="12" y="14" width="192" height="522" rx="16" fill="url(#sl1-zg-teal)" stroke="#99f6e4" stroke-width="1.4"/><rect x="26" y="26" width="107.9" height="22" rx="11" fill="#0f766e"/><text x="37" y="41.2" fill="#ffffff" font-size="11" font-weight="700" letter-spacing=".7">1 · SOURCES</text><text x="28" y="68" fill="#0f766e" font-size="11.5" font-weight="500">Synthetic, seed 42</text></g><g class="dg-z" data-id="z2"><rect x="228" y="14" width="192" height="522" rx="16" fill="url(#sl1-zg-blue)" stroke="#bfdbfe" stroke-width="1.4"/><rect x="242" y="26" width="116.3" height="22" rx="11" fill="#1d4ed8"/><text x="253" y="41.2" fill="#ffffff" font-size="11" font-weight="700" letter-spacing=".7">2 · CONTRACT</text><text x="244" y="68" fill="#1d4ed8" font-size="11.5" font-weight="500">Validate before compute</text></g><g class="dg-z" data-id="z3"><rect x="444" y="14" width="192" height="522" rx="16" fill="url(#sl1-zg-indigo)" stroke="#c7d2fe" stroke-width="1.4"/><rect x="458" y="26" width="111" height="22" rx="11" fill="#4338ca"/><text x="469" y="41.2" fill="#ffffff" font-size="11" font-weight="700" letter-spacing=".7">3 · COMPUTE</text><text x="460" y="68" fill="#4338ca" font-size="11.5" font-weight="500">Event-time windows and dedup</text></g><g class="dg-z" data-id="z4"><rect x="660" y="14" width="192" height="522" rx="16" fill="url(#sl1-zg-emerald)" stroke="#a7f3d0" stroke-width="1.4"/><rect x="674" y="26" width="151.1" height="22" rx="11" fill="#047857"/><text x="685" y="41.2" fill="#ffffff" font-size="11" font-weight="700" letter-spacing=".7">4 · ICEBERG-STYLE</text><text x="676" y="68" fill="#047857" font-size="11.5" font-weight="500">Snapshots</text></g><g class="dg-z" data-id="z5"><rect x="876" y="14" width="192" height="522" rx="16" fill="url(#sl1-zg-orange)" stroke="#fed7aa" stroke-width="1.4"/><rect x="890" y="26" width="103.6" height="22" rx="11" fill="#c2410c"/><text x="901" y="41.2" fill="#ffffff" font-size="11" font-weight="700" letter-spacing=".7">5 · SERVING</text><text x="892" y="68" fill="#c2410c" font-size="11.5" font-weight="500">dbt marts, multi-dialect SQL</text></g><g class="dg-e" data-edge="e-pub" data-from="gen" data-to="gate"><path d="M192,182 L207,182 Q216,182 216,173 L216,132.8 Q216,123.8 225,123.8 L240,123.8" fill="none" stroke="#475569" stroke-width="2.0" stroke-linecap="round" marker-end="url(#sl1-ah-475569)"/></g><g class="dg-e" data-edge="e-gate-log" data-from="gate" data-to="log"><path d="M324,226 L324,262" fill="none" stroke="#047857" stroke-width="2.2" stroke-linecap="round" marker-end="url(#sl1-ah-047857)"/></g><g class="dg-e" data-edge="e-valid" data-from="log" data-to="wm"><path d="M408,325 L417,325 Q426,325 426,316 L426,174.5 Q426,165.5 435,165.5 L456,165.5" fill="none" stroke="#047857" stroke-width="2.2" stroke-linecap="round" marker-end="url(#sl1-ah-047857)"/></g><g class="dg-e" data-edge="e-gate-dlq" data-from="gate" data-to="dlq"><path d="M240,204.1 L240,458.3" fill="none" stroke="#e11d48" stroke-width="2.0" stroke-dasharray="7 5" stroke-linecap="round" marker-end="url(#sl1-ah-e11d48)"/></g><g class="dg-e" data-edge="e-late" data-from="wm" data-to="dlq"><path d="M456,232.3 L447,232.3 Q438,232.3 438,241.3 L438,464 Q438,473 429,473 L408,473" fill="none" stroke="#e11d48" stroke-width="2.0" stroke-dasharray="7 5" stroke-linecap="round" marker-end="url(#sl1-ah-e11d48)"/></g><g class="dg-e" data-edge="e-wm-dual" data-from="wm" data-to="dual"><path d="M540,245 L540,325" fill="none" stroke="#475569" stroke-width="2.0" stroke-linecap="round" marker-end="url(#sl1-ah-475569)"/></g><g class="dg-e" data-edge="e-commit" data-from="wm" data-to="commit"><path d="M624,165.5 L647,165.5 Q648,165.5 648,166.5 L648,166.5 Q648,167.5 649,167.5 L672,167.5" fill="none" stroke="#475569" stroke-width="2.0" stroke-linecap="round" marker-end="url(#sl1-ah-475569)"/></g><g class="dg-e" data-edge="e-silver" data-from="dual" data-to="silver"><path d="M624,420.5 L639,420.5 Q648,420.5 648,411.5 L648,397 Q648,388 657,388 L672,388" fill="none" stroke="#475569" stroke-width="2.0" stroke-linecap="round" marker-end="url(#sl1-ah-475569)"/></g><g class="dg-e" data-edge="e-gold" data-from="silver" data-to="gold"><path d="M840,388 L849,388 Q858,388 858,379 L858,166 Q858,157 867,157 L888,157" fill="none" stroke="#475569" stroke-width="2.0" stroke-linecap="round" marker-end="url(#sl1-ah-475569)"/></g><g class="dg-e" data-edge="e-ast" data-from="gold" data-to="ast"><path d="M972,278.5 L972,358.5" fill="none" stroke="#475569" stroke-width="2.0" stroke-linecap="round" marker-end="url(#sl1-ah-475569)"/></g><g class="dg-e" data-edge="e-ref" data-from="ref" data-to="gold"><path d="M108,493 L108,547 Q108,556 117,556 L861,556 Q870,556 870,547 L870,258.3 Q870,249.3 879,249.3 L888,249.3" fill="none" stroke="#64748b" stroke-width="1.8" stroke-dasharray="2 5" stroke-linecap="round" marker-end="url(#sl1-ah-64748b)"/></g><g class="dg-n" data-id="gen"><rect x="24" y="109" width="168" height="146" rx="12" fill="#ffffff" stroke="#99f6e4" stroke-width="1.2" filter="url(#sl1-sh)"/><rect x="36" y="121" width="30" height="30" rx="9" fill="#ccfbf1"/><use href="#sl1-ic-stream" x="42" y="127" width="18" height="18" color="#0f766e"/><text x="76" y="133.8" fill="#0f172a" font-size="13.5" font-weight="700">ISO 20022 and</text><text x="76" y="150.8" fill="#0f172a" font-size="13.5" font-weight="700">card events</text><text x="36" y="174.5" fill="#475569" font-size="11.5">6 currencies, integer minor</text><text x="36" y="190.5" fill="#475569" font-size="11.5">units</text><text x="36" y="206.5" fill="#475569" font-size="11.5">8% jitter, 2% later than</text><text x="36" y="222.5" fill="#475569" font-size="11.5">120 s</text><text x="36" y="238.5" fill="#475569" font-size="11.5">5% replays, 1% poison</text></g><g class="dg-n" data-id="ref"><rect x="24" y="335" width="168" height="158" rx="12" fill="#ffffff" stroke="#99f6e4" stroke-width="1.2" filter="url(#sl1-sh)"/><rect x="36" y="347" width="30" height="30" rx="9" fill="#ccfbf1"/><use href="#sl1-ic-db" x="42" y="353" width="18" height="18" color="#0f766e"/><text x="76" y="366.3" fill="#0f172a" font-size="13.5" font-weight="700">Reference data</text><text x="36" y="396.5" fill="#0f172a" font-size="11.5" font-weight="600">Merchant CDC</text><text x="36" y="412.5" fill="#475569" font-size="11.5">40 merchants, 12 tier /</text><text x="36" y="428.5" fill="#475569" font-size="11.5">MDR shifts</text><text x="36" y="444.5" fill="#0f172a" font-size="11.5" font-weight="600">Daily FX</text><text x="36" y="460.5" fill="#475569" font-size="11.5">5 currencies to USD, as-of</text><text x="36" y="476.5" fill="#475569" font-size="11.5">rate_date</text></g><g class="dg-n" data-id="gate"><rect x="240" y="80" width="168" height="146" rx="12" fill="#ffffff" stroke="#bfdbfe" stroke-width="1.2" filter="url(#sl1-sh)"/><rect x="252" y="92" width="30" height="30" rx="9" fill="#dbeafe"/><use href="#sl1-ic-shield" x="258" y="98" width="18" height="18" color="#1d4ed8"/><text x="292" y="104.8" fill="#0f172a" font-size="13.5" font-weight="700">Contract gate</text><text x="292" y="121.8" fill="#0f172a" font-size="13.5" font-weight="700">(producer edge)</text><text x="252" y="145.5" fill="#475569" font-size="11.5">BACKWARD v1 to v2 check</text><text x="252" y="161.5" fill="#475569" font-size="11.5">Luhn check, PAN tokens</text><text x="252" y="177.5" fill="#475569" font-size="11.5">(tok_)</text><text x="252" y="193.5" fill="#475569" font-size="11.5">event_ts bounds, blocks v3</text><text x="252" y="209.5" fill="#475569" font-size="11.5">rename</text></g><g class="dg-n" data-id="log"><rect x="240" y="262" width="168" height="126" rx="12" fill="#ffffff" stroke="#bfdbfe" stroke-width="1.2" filter="url(#sl1-sh)"/><rect x="252" y="274" width="30" height="30" rx="9" fill="#dbeafe"/><use href="#sl1-ic-server" x="258" y="280" width="18" height="18" color="#1d4ed8"/><text x="292" y="293.3" fill="#0f172a" font-size="13.5" font-weight="700">Offset log</text><text x="252" y="323.5" fill="#475569" font-size="11.5">4 partitions, keyed by</text><text x="252" y="339.5" fill="#475569" font-size="11.5">merchant_id</text><text x="252" y="355.5" fill="#475569" font-size="11.5">at-least-once, no card</text><text x="252" y="371.5" fill="#475569" font-size="11.5">numbers</text></g><g class="dg-n" data-id="dlq"><rect x="240" y="424" width="168" height="98" rx="12" fill="#fff1f2" stroke="#fecdd3" stroke-width="1.2" filter="url(#sl1-sh)"/><rect x="252" y="436" width="30" height="30" rx="9" fill="#ffe4e6"/><use href="#sl1-ic-alert" x="258" y="442" width="18" height="18" color="#be123c"/><text x="292" y="448.8" fill="#0f172a" font-size="13.5" font-weight="700">DLQ quarantine</text><text x="292" y="465.8" fill="#0f172a" font-size="13.5" font-weight="700">(redacted)</text><text x="252" y="489.5" fill="#475569" font-size="11.5"><tspan font-family="ui-monospace,SFMono-Regular,Consolas,'Liberation Mono',monospace" font-size="10.81">quarantine/*.jsonl</tspan></text><text x="252" y="505.5" fill="#475569" font-size="11.5">poison, late, conflicts</text></g><g class="dg-n" data-id="wm"><rect x="456" y="86" width="168" height="159" rx="12" fill="#ffffff" stroke="#c7d2fe" stroke-width="1.2" filter="url(#sl1-sh)"/><rect x="468" y="98" width="30" height="30" rx="9" fill="#e0e7ff"/><use href="#sl1-ic-clock" x="474" y="104" width="18" height="18" color="#4338ca"/><text x="508" y="110.8" fill="#0f172a" font-size="13.5" font-weight="700">Watermark</text><text x="508" y="127.8" fill="#0f172a" font-size="13.5" font-weight="700">engine</text><text x="468" y="151.5" fill="#475569" font-size="11.5"><tspan font-family="ui-monospace,SFMono-Regular,Consolas,'Liberation Mono',monospace" font-size="10.81">W(t)</tspan><tspan font-family="ui-monospace,SFMono-Regular,Consolas,'Liberation Mono',monospace" font-size="10.81"> </tspan><tspan font-family="ui-monospace,SFMono-Regular,Consolas,'Liberation Mono',monospace" font-size="10.81">=</tspan><tspan font-family="ui-monospace,SFMono-Regular,Consolas,'Liberation Mono',monospace" font-size="10.81"> </tspan><tspan font-family="ui-monospace,SFMono-Regular,Consolas,'Liberation Mono',monospace" font-size="10.81">max(ts)</tspan><tspan font-family="ui-monospace,SFMono-Regular,Consolas,'Liberation Mono',monospace" font-size="10.81"> </tspan><tspan font-family="ui-monospace,SFMono-Regular,Consolas,'Liberation Mono',monospace" font-size="10.81">-</tspan><tspan font-family="ui-monospace,SFMono-Regular,Consolas,'Liberation Mono',monospace" font-size="10.81"> </tspan><tspan font-family="ui-monospace,SFMono-Regular,Consolas,'Liberation Mono',monospace" font-size="10.81">120s</tspan></text><text x="468" y="167.5" fill="#475569" font-size="11.5">1 m tumbling, 5 m sliding</text><text x="468" y="183.5" fill="#475569" font-size="11.5">dedup with horizon eviction</text><text x="468" y="199.5" fill="#475569" font-size="11.5">watermark jump guard</text><rect x="468" y="213" width="140.6" height="20" rx="10" fill="#eef2ff" stroke="#c7d2fe"/><text x="538.3" y="226.8" text-anchor="middle" fill="#4338ca" font-size="11" font-weight="700">120 s bounded lateness</text></g><g class="dg-n" data-id="dual"><rect x="456" y="325" width="168" height="191" rx="12" fill="#ffffff" stroke="#c7d2fe" stroke-width="1.2" filter="url(#sl1-sh)"/><rect x="468" y="337" width="30" height="30" rx="9" fill="#e0e7ff"/><use href="#sl1-ic-cpu" x="474" y="343" width="18" height="18" color="#4338ca"/><text x="508" y="349.8" fill="#0f172a" font-size="13.5" font-weight="700">Dual execution</text><text x="508" y="366.8" fill="#0f172a" font-size="13.5" font-weight="700">adapter</text><text x="468" y="390.5" fill="#0f172a" font-size="11.5" font-weight="600">Hermetic Python core</text><text x="468" y="406.5" fill="#475569" font-size="11.5">runs the whole pipeline in</text><text x="468" y="422.5" fill="#475569" font-size="11.5">CI</text><text x="468" y="438.5" fill="#0f172a" font-size="11.5" font-weight="600">PySpark adapter</text><text x="468" y="454.5" fill="#475569" font-size="11.5">test double only, never run</text><text x="468" y="470.5" fill="#475569" font-size="11.5">on a cluster</text><rect x="468" y="484" width="110.2" height="20" rx="10" fill="#ecfdf5" stroke="#a7f3d0"/><text x="523.1" y="497.8" text-anchor="middle" fill="#047857" font-size="11" font-weight="700">idempotent dedup</text></g><g class="dg-n" data-id="commit"><rect x="672" y="120.5" width="168" height="94" rx="12" fill="#ffffff" stroke="#a7f3d0" stroke-width="1.2" filter="url(#sl1-sh)"/><rect x="684" y="132.5" width="30" height="30" rx="9" fill="#d1fae5"/><use href="#sl1-ic-layers" x="690" y="138.5" width="18" height="18" color="#047857"/><text x="724" y="151.8" fill="#0f172a" font-size="13.5" font-weight="700">Batch commit</text><text x="684" y="182" fill="#475569" font-size="11.5">compare-and-swap commit</text><text x="684" y="198" fill="#475569" font-size="11.5">run id + batch index marker</text></g><g class="dg-n" data-id="silver"><rect x="672" y="294.5" width="168" height="187" rx="12" fill="#ffffff" stroke="#a7f3d0" stroke-width="1.2" filter="url(#sl1-sh)"/><rect x="684" y="306.5" width="30" height="30" rx="9" fill="#d1fae5"/><use href="#sl1-ic-table" x="690" y="312.5" width="18" height="18" color="#047857"/><text x="724" y="325.8" fill="#0f172a" font-size="13.5" font-weight="700">Silver (cleared)</text><text x="684" y="356" fill="#475569" font-size="11.5">append per batch,</text><text x="684" y="372" fill="#475569" font-size="11.5">restart-safe</text><text x="684" y="388" fill="#475569" font-size="11.5">zero-rewrite v1 to v2</text><text x="684" y="404" fill="#475569" font-size="11.5">evolution</text><text x="684" y="420" fill="#475569" font-size="11.5">AS OF snapshot time travel</text><text x="684" y="436" fill="#475569" font-size="11.5">bin-pack compaction</text><rect x="684" y="449.5" width="86" height="20" rx="10" fill="#ecfdf5" stroke="#a7f3d0"/><text x="727" y="463.3" text-anchor="middle" fill="#047857" font-size="11" font-weight="700">Iceberg-style</text></g><g class="dg-n" data-id="gold"><rect x="888" y="116.5" width="168" height="162" rx="12" fill="#ffffff" stroke="#fed7aa" stroke-width="1.2" filter="url(#sl1-sh)"/><rect x="900" y="128.5" width="30" height="30" rx="9" fill="#ffedd5"/><use href="#sl1-ic-chart" x="906" y="134.5" width="18" height="18" color="#c2410c"/><text x="940" y="141.3" fill="#0f172a" font-size="13.5" font-weight="700">Gold Kimball</text><text x="940" y="158.3" fill="#0f172a" font-size="13.5" font-weight="700">marts</text><text x="900" y="182" fill="#475569" font-size="11.5">SCD-2 merchant dimension</text><text x="900" y="198" fill="#475569" font-size="11.5">point-in-time enriched</text><text x="900" y="214" fill="#475569" font-size="11.5">payments</text><text x="900" y="230" fill="#475569" font-size="11.5">clearing settlements fact</text><text x="900" y="246" fill="#475569" font-size="11.5">fraud velocity (1 m) fact</text><text x="900" y="262" fill="#475569" font-size="11.5">PSD3 liquidity mart</text></g><g class="dg-n" data-id="ast"><rect x="888" y="358.5" width="168" height="127" rx="12" fill="#ffffff" stroke="#fed7aa" stroke-width="1.2" filter="url(#sl1-sh)"/><rect x="900" y="370.5" width="30" height="30" rx="9" fill="#ffedd5"/><use href="#sl1-ic-code" x="906" y="376.5" width="18" height="18" color="#c2410c"/><text x="940" y="383.3" fill="#0f172a" font-size="13.5" font-weight="700">Multi-dialect</text><text x="940" y="400.3" fill="#0f172a" font-size="13.5" font-weight="700">AST gate</text><text x="900" y="424" fill="#475569" font-size="11.5">Snowflake, Databricks,</text><text x="900" y="440" fill="#475569" font-size="11.5">BigQuery</text><rect x="900" y="453.5" width="106.9" height="20" rx="10" fill="#ecfdf5" stroke="#a7f3d0"/><text x="953.4" y="467.3" text-anchor="middle" fill="#047857" font-size="11" font-weight="700">3 dialects parsed</text></g><g class="dg-band" data-id="sub"><rect x="12" y="750.5" width="1056" height="112" rx="16" fill="url(#sl1-bandg)" stroke="#0d9488" stroke-width="1.2" filter="url(#sl1-sh)"/><use href="#sl1-ic-shield" x="30" y="764.5" width="16" height="16" color="#99f6e4"/><text x="52" y="777.5" fill="#99f6e4" font-size="11" font-weight="700" letter-spacing=".9">CROSS-CUTTING PLATFORM SUBSTRATE</text><rect x="34" y="794.5" width="34" height="34" rx="10" fill="#1e293b" stroke="#0d9488"/><use href="#sl1-ic-scale" x="43" y="803.5" width="16" height="16" color="#99f6e4"/><text x="78" y="808.5" fill="#ffffff" font-size="12.5" font-weight="700">Zero-cent conservation</text><text x="78" y="822.5" fill="#cbd5e1" font-size="11.5">Every event lands in one bucket (silver, replay, conflict</text><text x="78" y="838.5" fill="#cbd5e1" font-size="11.5">or DLQ); totals balance in all 6 currencies</text><line x1="365.3" y1="794.5" x2="365.3" y2="846.5" stroke="#334155"/><rect x="375.3" y="794.5" width="34" height="34" rx="10" fill="#1e293b" stroke="#0d9488"/><use href="#sl1-ic-eye" x="384.3" y="803.5" width="16" height="16" color="#99f6e4"/><text x="419.3" y="808.5" fill="#ffffff" font-size="12.5" font-weight="700">Latency telemetry</text><text x="419.3" y="822.5" fill="#cbd5e1" font-size="11.5">JSON latency spans emitted at every stage</text><line x1="706.7" y1="794.5" x2="706.7" y2="846.5" stroke="#334155"/><rect x="716.7" y="794.5" width="34" height="34" rx="10" fill="#1e293b" stroke="#0d9488"/><use href="#sl1-ic-cloud" x="725.7" y="803.5" width="16" height="16" color="#99f6e4"/><text x="760.7" y="808.5" fill="#ffffff" font-size="12.5" font-weight="700">Terraform IaC</text><text x="760.7" y="822.5" fill="#cbd5e1" font-size="11.5">AWS (MSK Serverless, S3, Glue) and Databricks,</text><text x="760.7" y="838.5" fill="#cbd5e1" font-size="11.5">reference code</text></g><text x="20" y="594" fill="#64748b" font-size="11" font-weight="700" text-anchor="start" letter-spacing="0.9">HOW IT FLOWS</text><g class="dg-flow"><circle cx="30" cy="615.5" r="9.5" fill="#475569"/><text x="30" y="619.5" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="800">1</text><text x="56" y="619.4" fill="#475569" font-size="11.5">Synthetic ISO 20022 and card events</text><text x="56" y="634.9" fill="#475569" font-size="11.5">reach the contract gate at the producer</text><text x="56" y="650.4" fill="#475569" font-size="11.5">edge, where card numbers are tokenized</text><circle cx="290" cy="615.5" r="9.5" fill="#475569"/><text x="290" y="619.5" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="800">2</text><text x="316" y="619.4" fill="#475569" font-size="11.5">Valid events are published to the offset</text><text x="316" y="634.9" fill="#475569" font-size="11.5">log, keyed by merchant_id</text><circle cx="550" cy="615.5" r="9.5" fill="#475569"/><text x="550" y="619.5" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="800">3</text><text x="576" y="619.4" fill="#475569" font-size="11.5">The offset log feeds the 120 s</text><text x="576" y="634.9" fill="#475569" font-size="11.5">watermark engine</text><circle cx="810" cy="615.5" r="9.5" fill="#475569"/><text x="810" y="619.5" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="800">4</text><text x="836" y="619.4" fill="#475569" font-size="11.5">Window and dedup state run on the</text><text x="836" y="634.9" fill="#475569" font-size="11.5">Python core (the Spark adapter is a test</text><text x="836" y="650.4" fill="#475569" font-size="11.5">double)</text><circle cx="30" cy="670" r="9.5" fill="#475569"/><text x="30" y="674" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="800">5</text><text x="56" y="673.9" fill="#475569" font-size="11.5">Each accepted batch is committed with a</text><text x="56" y="689.4" fill="#475569" font-size="11.5">run id and batch index</text><circle cx="290" cy="670" r="9.5" fill="#475569"/><text x="290" y="674" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="800">6</text><text x="316" y="673.9" fill="#475569" font-size="11.5">Cleared payments are appended to Silver</text><circle cx="550" cy="670" r="9.5" fill="#475569"/><text x="550" y="674" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="800">7</text><text x="576" y="673.9" fill="#475569" font-size="11.5">The Gold marts are built from Silver</text><circle cx="810" cy="670" r="9.5" fill="#475569"/><text x="810" y="674" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="800">8</text><text x="836" y="673.9" fill="#475569" font-size="11.5">Mart SQL is transpiled and parsed in</text><text x="836" y="689.4" fill="#475569" font-size="11.5">three SQL dialects</text><rect x="20" y="699.5" width="28" height="19" rx="9.5" fill="#e11d48"/><text x="34" y="712.9" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="800">R1</text><text x="56" y="712.9" fill="#475569" font-size="11.5">Poison and contract-violating events go</text><text x="56" y="728.4" fill="#475569" font-size="11.5">to the redacted DLQ</text><rect x="280" y="699.5" width="28" height="19" rx="9.5" fill="#e11d48"/><text x="294" y="712.9" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="800">R2</text><text x="316" y="712.9" fill="#475569" font-size="11.5">Stragglers later than 120 s go to the DLQ</text><circle cx="550" cy="709" r="9.5" fill="#475569"/><text x="550" y="713" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="800">J</text><text x="576" y="712.9" fill="#475569" font-size="11.5">Merchant changes and FX rates join at</text><text x="576" y="728.4" fill="#475569" font-size="11.5">Gold, as of event time</text></g><line x1="20" y1="885.5" x2="46" y2="885.5" stroke="#475569" stroke-width="2.0" marker-end="url(#sl1-ah-475569)"/><text x="54" y="889.5" fill="#475569" font-size="11.5">data flow</text><line x1="125.3" y1="885.5" x2="151.3" y2="885.5" stroke="#047857" stroke-width="2.2" marker-end="url(#sl1-ah-047857)"/><text x="159.3" y="889.5" fill="#475569" font-size="11.5">valid event</text><line x1="237.8" y1="885.5" x2="263.8" y2="885.5" stroke="#e11d48" stroke-width="2.0" stroke-dasharray="7 5" marker-end="url(#sl1-ah-e11d48)"/><text x="271.8" y="889.5" fill="#475569" font-size="11.5">rejected or late</text><line x1="374" y1="885.5" x2="400" y2="885.5" stroke="#64748b" stroke-width="1.8" stroke-dasharray="2 5" marker-end="url(#sl1-ah-64748b)"/><text x="408" y="889.5" fill="#475569" font-size="11.5">reference join</text><g class="dg-el" data-edge="e-pub"><circle cx="216" cy="152.9" r="9.5" fill="#475569" stroke="#ffffff" stroke-width="1.6"/><text x="216" y="156.9" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="800">1</text></g><g class="dg-el" data-edge="e-gate-log"><circle cx="324" cy="244" r="9.5" fill="#047857" stroke="#ffffff" stroke-width="1.6"/><text x="324" y="248" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="800">2</text></g><g class="dg-el" data-edge="e-valid"><circle cx="426" cy="245.2" r="9.5" fill="#047857" stroke="#ffffff" stroke-width="1.6"/><text x="426" y="249.2" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="800">3</text></g><g class="dg-el" data-edge="e-gate-dlq"><rect x="226.5" y="232.7" width="27" height="19" rx="9.5" fill="#e11d48" stroke="#ffffff" stroke-width="1.6"/><text x="240" y="246.1" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="800">R1</text></g><g class="dg-el" data-edge="e-late"><rect x="424.5" y="343.1" width="27" height="19" rx="9.5" fill="#e11d48" stroke="#ffffff" stroke-width="1.6"/><text x="438" y="356.5" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="800">R2</text></g><g class="dg-el" data-edge="e-wm-dual"><circle cx="540" cy="285" r="9.5" fill="#475569" stroke="#ffffff" stroke-width="1.6"/><text x="540" y="289" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="800">4</text></g><g class="dg-el" data-edge="e-commit"><circle cx="636" cy="165.5" r="9.5" fill="#475569" stroke="#ffffff" stroke-width="1.6"/><text x="636" y="169.5" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="800">5</text></g><g class="dg-el" data-edge="e-silver"><circle cx="648" cy="404.2" r="9.5" fill="#475569" stroke="#ffffff" stroke-width="1.6"/><text x="648" y="408.2" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="800">6</text></g><g class="dg-el" data-edge="e-gold"><circle cx="858" cy="272.5" r="9.5" fill="#475569" stroke="#ffffff" stroke-width="1.6"/><text x="858" y="276.5" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="800">7</text></g><g class="dg-el" data-edge="e-ast"><circle cx="972" cy="318.5" r="9.5" fill="#475569" stroke="#ffffff" stroke-width="1.6"/><text x="972" y="322.5" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="800">8</text></g><g class="dg-el" data-edge="e-ref"><rect x="439" y="545" width="99.9" height="22" rx="11" fill="#ffffff" stroke="#64748b" stroke-opacity=".55" filter="url(#sl1-shs)"/><circle cx="450" cy="556" r="9.5" fill="#64748b" stroke="#ffffff" stroke-width="1.6"/><text x="450" y="560" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="800">J</text><text x="470" y="560.1" fill="#334155" font-size="11.5" font-weight="700">as-of joins</text></g></svg></div></figure><!-- dg:end sl-arch -->
       </div>
     </div>
 
@@ -362,154 +446,70 @@
       <h2>Diagram 2 — Event-Time Watermark (<code>W(t) = max(ts) − 120s</code>), Jitter Absorption &amp; Late-Straggler DLQ</h2>
       <p class="sub">Demonstrates why processing-time cutoffs corrupt financial velocity windows and how bounded <code>120s</code> watermarks admit out-of-order jitter while protecting closed windows from late stragglers and duplicate replays.</p>
       <div class="svg-box">
-        <svg viewBox="0 0 1120 265" role="img" aria-label="Event-time watermark and late arrival routing timeline">
-          <rect x="14" y="14" width="1092" height="236" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
-          <line x1="60" y1="92" x2="1060" y2="92" stroke="#334155" stroke-width="2.5"/>
-          <text x="60" y="42" fill="#0f172a" font-size="13" font-weight="700">Event-Time Axis · Current Max Observed Event = 10:05:00Z  ⇒  Active Watermark W(t) = 10:03:00Z (120s Bounded Lateness)</text>
-
-          <!-- Closed Window -->
-          <rect x="70" y="64" width="270" height="56" rx="7" fill="#fee2e2" stroke="#ef4444" stroke-width="1.5"/>
-          <text x="205" y="86" text-anchor="middle" fill="#991b1b" font-size="12" font-weight="700">CLOSED IMMUTABLE (&lt; 10:03:00Z)</text>
-          <text x="205" y="106" text-anchor="middle" fill="#7f1d1d" font-size="11">Emitted to Silver · Never Mutated</text>
-
-          <!-- Watermark Boundary -->
-          <line x1="365" y1="54" x2="365" y2="232" stroke="#dc2626" stroke-width="2.5" stroke-dasharray="6 4"/>
-          <text x="365" y="244" text-anchor="middle" fill="#dc2626" font-size="11.5" font-weight="700">WATERMARK = 10:03:00Z</text>
-
-          <!-- Open Mutable Windows -->
-          <rect x="390" y="64" width="310" height="56" rx="7" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
-          <text x="545" y="86" text-anchor="middle" fill="#1e40af" font-size="12" font-weight="700">OPEN JITTER WINDOW (10:03–10:04Z)</text>
-          <text x="545" y="106" text-anchor="middle" fill="#1e3a8a" font-size="11">Accepts Out-of-Order Events (&lt;= 120s late)</text>
-
-          <rect x="725" y="64" width="310" height="56" rx="7" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
-          <text x="880" y="86" text-anchor="middle" fill="#166534" font-size="12" font-weight="700">LEADING WINDOW (10:04–10:05Z)</text>
-          <text x="880" y="106" text-anchor="middle" fill="#14532d" font-size="11">In-Order Stream + payment_id Dedup Set</text>
-
-          <!-- Outcome Boxes -->
-          <rect x="70" y="150" width="270" height="68" rx="7" fill="#ffffff" stroke="#fca5a5"/>
-          <text x="84" y="172" fill="#b91c1c" font-size="12" font-weight="700">Straggler (ts=10:01:40Z, 200s late)</text>
-          <text x="84" y="191" fill="#475569" font-size="11">→ Routed to bronze.dlq_quarantine</text>
-          <text x="84" y="207" fill="#475569" font-size="11">→ Reason: LATE_BEYOND_WATERMARK</text>
-
-          <rect x="390" y="150" width="310" height="68" rx="7" fill="#ffffff" stroke="#93c5fd"/>
-          <text x="404" y="172" fill="#1d4ed8" font-size="12" font-weight="700">Out-of-Order Packet (ts=10:03:22Z, 98s late)</text>
-          <text x="404" y="191" fill="#475569" font-size="11">→ Placed in true 10:03–10:04 event window</text>
-          <text x="404" y="207" fill="#475569" font-size="11">→ 100% accurate 1m/5m velocity count</text>
-
-          <rect x="725" y="150" width="310" height="68" rx="7" fill="#ffffff" stroke="#86efac"/>
-          <text x="739" y="172" fill="#15803d" font-size="12" font-weight="700">5% Broker Replay (same payment_id)</text>
-          <text x="739" y="191" fill="#475569" font-size="11">→ Caught by bounded idempotency ledger</text>
-          <text x="739" y="207" fill="#475569" font-size="11">→ 0 duplicate rows in Silver &amp; Gold</text>
-        </svg>
+        <!-- dg:begin sl-watermark --><figure class="dg-fig"><figcaption class="dg-fig-bar"><span class="dg-fig-title">Event-time watermark timeline with jitter absorption and late-straggler DLQ routing</span><button type="button" class="dg-expand" aria-haspopup="dialog">Expand</button></figcaption><div class="dg-fig-scroll"><svg class="dg" viewBox="0 0 1080 453" role="img" aria-labelledby="sl2-title sl2-desc" font-family="system-ui,-apple-system,&#x27;Segoe UI&#x27;,Roboto,&#x27;Helvetica Neue&#x27;,Arial,sans-serif"><title id="sl2-title">Event-time watermark timeline with jitter absorption and late-straggler DLQ routing</title><desc id="sl2-desc">With a maximum observed event time of 10:05:00Z the watermark is 10:03:00Z (120 second bounded lateness). Windows before 10:03 are closed and immutable. A 98 second late packet at 10:03:22 is placed in its true window. A 200 second late straggler at 10:01:40 is routed to the DLQ. A 5 percent broker replay is caught by the dedup ledger.</desc><defs><filter id="sl2-sh" x="-8%" y="-8%" width="116%" height="126%" color-interpolation-filters="sRGB"><feDropShadow dx="0" dy="1" stdDeviation="1.2" flood-color="#0f172a" flood-opacity=".10"/><feDropShadow dx="0" dy="5" stdDeviation="6" flood-color="#0f172a" flood-opacity=".07"/></filter><filter id="sl2-shs" x="-10%" y="-30%" width="120%" height="170%" color-interpolation-filters="sRGB"><feDropShadow dx="0" dy="1" stdDeviation="1" flood-color="#0f172a" flood-opacity=".14"/></filter><linearGradient id="sl2-bandg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0f172a"/><stop offset="1" stop-color="#172033"/></linearGradient><linearGradient id="sl2-zg-blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#dbeafe" stop-opacity=".75"/><stop offset=".32" stop-color="#eff6ff"/><stop offset="1" stop-color="#eff6ff" stop-opacity=".55"/></linearGradient><linearGradient id="sl2-zg-emerald" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d1fae5" stop-opacity=".75"/><stop offset=".32" stop-color="#ecfdf5"/><stop offset="1" stop-color="#ecfdf5" stop-opacity=".55"/></linearGradient><linearGradient id="sl2-zg-rose" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe4e6" stop-opacity=".75"/><stop offset=".32" stop-color="#fff1f2"/><stop offset="1" stop-color="#fff1f2" stop-opacity=".55"/></linearGradient><linearGradient id="sl2-zg-slate" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f1f5f9" stop-opacity=".75"/><stop offset=".32" stop-color="#f8fafc"/><stop offset="1" stop-color="#f8fafc" stop-opacity=".55"/></linearGradient><marker id="sl2-ah-047857" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M1 1 L9 5 L1 9 Q3 5 1 1 z" fill="#047857"/></marker><marker id="sl2-ah-2563eb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M1 1 L9 5 L1 9 Q3 5 1 1 z" fill="#2563eb"/></marker><marker id="sl2-ah-475569" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M1 1 L9 5 L1 9 Q3 5 1 1 z" fill="#475569"/></marker><marker id="sl2-ah-475569r" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M9 1 L1 5 L9 9 Q7 5 9 1 z" fill="#475569"/></marker><marker id="sl2-ah-e11d48" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M1 1 L9 5 L1 9 Q3 5 1 1 z" fill="#e11d48"/></marker><pattern id="sl2-grid" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="1" fill="#e2e8f0"/></pattern><symbol id="sl2-ic-ban" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></symbol><symbol id="sl2-ic-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol><symbol id="sl2-ic-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.5-5.8"/><path d="M20 4v4h-4"/></symbol><symbol id="sl2-ic-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></symbol></defs><rect width="1080" height="453" rx="14" fill="url(#sl2-grid)"/><g class="dg-e" data-edge="e-bound" data-from="" data-to=""><path d="M636,60 L1020,60" fill="none" stroke="#475569" stroke-width="2.0" stroke-linecap="round" marker-end="url(#sl2-ah-475569)" marker-start="url(#sl2-ah-475569r)"/></g><g class="dg-e" data-edge="e-l1" data-from="" data-to="c-strag"><path d="M380,254 L380,300" fill="none" stroke="#e11d48" stroke-width="2.0" stroke-dasharray="7 5" stroke-linecap="round" marker-end="url(#sl2-ah-e11d48)"/></g><g class="dg-e" data-edge="e-l2" data-from="" data-to="c-ooo"><path d="M706.4,254 L706.4,300" fill="none" stroke="#2563eb" stroke-width="2.0" stroke-linecap="round" marker-end="url(#sl2-ah-2563eb)"/></g><g class="dg-e" data-edge="e-l3" data-from="" data-to="c-dup"><path d="M940,254 L940,300" fill="none" stroke="#047857" stroke-width="2.2" stroke-linecap="round" marker-end="url(#sl2-ah-047857)"/></g><g class="dg-n" data-id="closed"><rect x="60" y="84" width="570" height="112" rx="12" fill="#fff1f2" stroke="#fecdd3" stroke-width="1.2" filter="url(#sl2-sh)"/><rect x="72" y="96" width="30" height="30" rx="9" fill="#ffe4e6"/><use href="#sl2-ic-lock" x="78" y="102" width="18" height="18" color="#be123c"/><text x="112" y="115.3" fill="#0f172a" font-size="13.5" font-weight="700">Closed and immutable (before 10:03:00Z)</text><text x="72" y="145.5" fill="#475569" font-size="11.5">Emitted to Silver, never mutated again</text><text x="72" y="161.5" fill="#475569" font-size="11.5">Anything arriving later than the watermark cannot change it</text></g><g class="dg-n" data-id="open"><rect x="642" y="84" width="180" height="112" rx="12" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1.2" filter="url(#sl2-sh)"/><text x="654" y="108.8" fill="#0f172a" font-size="13.5" font-weight="700">Open jitter window</text><text x="654" y="132.5" fill="#0f172a" font-size="11.5" font-weight="600">10:03 to 10:04Z</text><text x="654" y="148.5" fill="#475569" font-size="11.5">accepts out-of-order events</text><text x="654" y="164.5" fill="#475569" font-size="11.5">up to 120 s late</text></g><g class="dg-n" data-id="lead"><rect x="834" y="84" width="186" height="112" rx="12" fill="#ecfdf5" stroke="#a7f3d0" stroke-width="1.2" filter="url(#sl2-sh)"/><text x="846" y="108.8" fill="#0f172a" font-size="13.5" font-weight="700">Leading window</text><text x="846" y="132.5" fill="#0f172a" font-size="11.5" font-weight="600">10:04 to 10:05Z</text><text x="846" y="148.5" fill="#475569" font-size="11.5">in-order stream plus</text><text x="846" y="164.5" fill="#475569" font-size="11.5">payment_id dedup set</text></g><g class="dg-n" data-id="c-strag"><rect x="60" y="300" width="380" height="139" rx="12" fill="#ffffff" stroke="#fecdd3" stroke-width="1.2" filter="url(#sl2-sh)"/><rect x="72" y="312" width="30" height="30" rx="9" fill="#ffe4e6"/><use href="#sl2-ic-ban" x="78" y="318" width="18" height="18" color="#be123c"/><text x="112" y="331.3" fill="#0f172a" font-size="13.5" font-weight="700">Straggler goes to the DLQ</text><text x="72" y="361.5" fill="#475569" font-size="11.5">ts 10:01:40Z is 200 s late, beyond the watermark</text><text x="72" y="377.5" fill="#475569" font-size="11.5">reason <tspan font-family="ui-monospace,SFMono-Regular,Consolas,'Liberation Mono',monospace" font-size="10.81">LATE_BEYOND_WATERMARK</tspan></text><text x="72" y="393.5" fill="#475569" font-size="11.5">routed to <tspan font-family="ui-monospace,SFMono-Regular,Consolas,'Liberation Mono',monospace" font-size="10.81">bronze.dlq_quarantine</tspan></text><rect x="72" y="407" width="175.8" height="20" rx="10" fill="#fff1f2" stroke="#fecdd3"/><text x="159.9" y="420.8" text-anchor="middle" fill="#be123c" font-size="11" font-weight="700">closed window never mutates</text></g><g class="dg-n" data-id="c-ooo"><rect x="460" y="300" width="300" height="123" rx="12" fill="#ffffff" stroke="#bfdbfe" stroke-width="1.2" filter="url(#sl2-sh)"/><rect x="472" y="312" width="30" height="30" rx="9" fill="#dbeafe"/><use href="#sl2-ic-refresh" x="478" y="318" width="18" height="18" color="#1d4ed8"/><text x="512" y="331.3" fill="#0f172a" font-size="13.5" font-weight="700">Out-of-order packet kept</text><text x="472" y="361.5" fill="#475569" font-size="11.5">ts 10:03:22Z is 98 s late, inside the 120 s bound</text><text x="472" y="377.5" fill="#475569" font-size="11.5">placed in its true 10:03 to 10:04 window</text><rect x="472" y="391" width="165.2" height="20" rx="10" fill="#eff6ff" stroke="#bfdbfe"/><text x="554.6" y="404.8" text-anchor="middle" fill="#1d4ed8" font-size="11" font-weight="700">1 m / 5 m counts stay exact</text></g><g class="dg-n" data-id="c-dup"><rect x="776" y="300" width="256" height="123" rx="12" fill="#ffffff" stroke="#a7f3d0" stroke-width="1.2" filter="url(#sl2-sh)"/><rect x="788" y="312" width="30" height="30" rx="9" fill="#d1fae5"/><use href="#sl2-ic-shield" x="794" y="318" width="18" height="18" color="#047857"/><text x="828" y="331.3" fill="#0f172a" font-size="13.5" font-weight="700">Broker replay deduplicated</text><text x="788" y="361.5" fill="#475569" font-size="11.5">5% replays share a payment_id</text><text x="788" y="377.5" fill="#475569" font-size="11.5">bounded idempotency ledger drops them</text><rect x="788" y="391" width="104.5" height="20" rx="10" fill="#ecfdf5" stroke="#a7f3d0"/><text x="840.3" y="404.8" text-anchor="middle" fill="#047857" font-size="11" font-weight="700">0 duplicate rows</text></g><rect x="534.7" y="19" width="202.5" height="22" rx="11" fill="#be123c" stroke="#be123c"/><text x="543.7" y="34" fill="#ffffff" font-size="11" font-weight="700">WATERMARK  W(t) = 10:03:00Z</text><rect x="868.8" y="19" width="151.2" height="22" rx="11" fill="#334155" stroke="#334155"/><text x="877.8" y="34" fill="#ffffff" font-size="11" font-weight="700">MAX EVENT 10:05:00Z</text><line x1="60" y1="246" x2="1032" y2="246" stroke="#64748b" stroke-width="2" stroke-linecap="round"/><line x1="156" y1="246" x2="156" y2="251" stroke="#64748b" stroke-opacity=".55"/><line x1="348" y1="246" x2="348" y2="251" stroke="#64748b" stroke-opacity=".55"/><line x1="540" y1="246" x2="540" y2="251" stroke="#64748b" stroke-opacity=".55"/><line x1="732" y1="246" x2="732" y2="251" stroke="#64748b" stroke-opacity=".55"/><line x1="924" y1="246" x2="924" y2="251" stroke="#64748b" stroke-opacity=".55"/><line x1="60" y1="241" x2="60" y2="254" stroke="#64748b" stroke-width="1.6"/><text x="60" y="270" text-anchor="middle" fill="#475569" font-size="11.5" font-weight="600">10:00</text><line x1="252" y1="241" x2="252" y2="254" stroke="#64748b" stroke-width="1.6"/><text x="252" y="270" text-anchor="middle" fill="#475569" font-size="11.5" font-weight="600">10:01</text><line x1="444" y1="241" x2="444" y2="254" stroke="#64748b" stroke-width="1.6"/><text x="444" y="270" text-anchor="middle" fill="#475569" font-size="11.5" font-weight="600">10:02</text><line x1="636" y1="241" x2="636" y2="254" stroke="#64748b" stroke-width="1.6"/><text x="636" y="270" text-anchor="middle" fill="#475569" font-size="11.5" font-weight="600">10:03</text><line x1="828" y1="241" x2="828" y2="254" stroke="#64748b" stroke-width="1.6"/><text x="828" y="270" text-anchor="middle" fill="#475569" font-size="11.5" font-weight="600">10:04</text><line x1="1020" y1="241" x2="1020" y2="254" stroke="#64748b" stroke-width="1.6"/><text x="1020" y="270" text-anchor="middle" fill="#475569" font-size="11.5" font-weight="600">10:05</text><line x1="636" y1="78" x2="636" y2="252" stroke="#e11d48" stroke-width="2.4" stroke-dasharray="6 5" stroke-linecap="round"/><line x1="1020" y1="78" x2="1020" y2="252" stroke="#475569" stroke-width="2.4" stroke-linecap="round"/><rect x="309.2" y="204" width="141.6" height="22" rx="11" fill="#fff1f2" stroke="#fecdd3"/><text x="318.2" y="219" fill="#be123c" font-size="11" font-weight="700">10:01:40Z · 200 s late</text><circle cx="380" cy="246" r="7" fill="#e11d48" stroke="#ffffff" stroke-width="2.4"/><rect x="638.9" y="204" width="135" height="22" rx="11" fill="#eff6ff" stroke="#bfdbfe"/><text x="647.9" y="219" fill="#1d4ed8" font-size="11" font-weight="700">10:03:22Z · 98 s late</text><circle cx="706.4" cy="246" r="7" fill="#2563eb" stroke="#ffffff" stroke-width="2.4"/><rect x="859.3" y="204" width="161.4" height="22" rx="11" fill="#ecfdf5" stroke="#a7f3d0"/><text x="868.3" y="219" fill="#047857" font-size="11" font-weight="700">replay · same payment_id</text><circle cx="940" cy="246" r="7" fill="#059669" stroke="#ffffff" stroke-width="2.4"/><g class="dg-el" data-edge="e-bound"><rect x="753.8" y="49" width="148.3" height="22" rx="11" fill="#ffffff" stroke="#475569" stroke-opacity=".55" filter="url(#sl2-shs)"/><text x="762.8" y="64.1" fill="#334155" font-size="11.5" font-weight="700">120 s bounded lateness</text></g></svg></div></figure><!-- dg:end sl-watermark -->
       </div>
     </div>
 
     <div class="card">
-      <h2>Diagram 3 — Iceberg-style v2 (PyArrow) Snapshot Lineage + Bitemporal <code>dbt</code> SCD Type-2 Point-in-Time Join</h2>
+      <h2>Diagram 3 — Iceberg-style (PyArrow) Snapshot Lineage + Valid-time <code>dbt</code> SCD Type-2 Point-in-Time Join</h2>
       <p class="sub">Left: metadata-only schema evolution and bin-pack compaction preserving <code>AS OF</code> time-travel. Right: point-in-time merchant risk &amp; fee attribution preventing retroactive historical distortion.</p>
       <div class="svg-box">
-        <svg viewBox="0 0 1120 270" role="img" aria-label="Iceberg v2 snapshot tree and bitemporal SCD2 point in time join">
-          <rect x="14" y="14" width="530" height="240" rx="10" fill="#ecfdf5" stroke="#10b981"/>
-          <text x="32" y="40" fill="#065f46" font-size="13" font-weight="700">Part A · Iceberg-style v2 (PyArrow) Snapshot Isolation &amp; Compaction</text>
-
-          <rect x="32" y="62" width="148" height="92" rx="7" fill="#ffffff" stroke="#6ee7b7"/>
-          <text x="44" y="82" fill="#0f172a" font-size="12" font-weight="700">Snapshot #1 (v1)</text>
-          <text x="44" y="100" fill="#475569" font-size="11">• Schema ID = 0 (8 cols)</text>
-          <text x="44" y="116" fill="#475569" font-size="11">• 12 micro Parquet files</text>
-          <text x="44" y="134" fill="#047857" font-size="11" font-weight="600">Time-Travelable ✓</text>
-
-          <rect x="204" y="62" width="152" height="92" rx="7" fill="#ffffff" stroke="#6ee7b7"/>
-          <text x="216" y="82" fill="#0f172a" font-size="12" font-weight="700">Snapshot #2 (v2 Evol)</text>
-          <text x="216" y="100" fill="#475569" font-size="11">• Schema ID = 1 (+2 cols)</text>
-          <text x="216" y="116" fill="#475569" font-size="11">• 0-byte rewrite of #1</text>
-          <text x="216" y="134" fill="#047857" font-size="11" font-weight="600">Column-ID Mapped ✓</text>
-
-          <rect x="380" y="62" width="148" height="92" rx="7" fill="#ffffff" stroke="#6ee7b7"/>
-          <text x="392" y="82" fill="#0f172a" font-size="12" font-weight="700">Snapshot #3 (Compact)</text>
-          <text x="392" y="100" fill="#475569" font-size="11">• Op: replace (bin-pack)</text>
-          <text x="392" y="116" fill="#475569" font-size="11">• N files → 1 Parquet</text>
-          <text x="392" y="134" fill="#047857" font-size="11" font-weight="600">Row &amp; Cent Sum == #2 ✓</text>
-
-          <line x1="180" y1="108" x2="202" y2="108" stroke="#047857" stroke-width="2" marker-end="url(#arr)"/>
-          <line x1="356" y1="108" x2="378" y2="108" stroke="#047857" stroke-width="2" marker-end="url(#arr)"/>
-          <rect x="32" y="172" width="496" height="64" rx="7" fill="#ffffff" stroke="#a7f3d0"/>
-          <text x="46" y="194" fill="#0f172a" font-size="11" font-weight="600">lakectl time-travel --snapshot-id 1 ⇒ Restores Snap #1 while #3 serves compacted v2</text>
-          <text x="46" y="216" fill="#475569" font-size="10.8">Metadata JSON: format-version=2 · snapshots[] · snapshot-log[] · Parquet column stats</text>
-
-          <!-- Part B SCD2 -->
-          <rect x="568" y="14" width="538" height="240" rx="10" fill="#fff7ed" stroke="#f97316"/>
-          <text x="586" y="40" fill="#9a3412" font-size="13" font-weight="700">Part B · Bitemporal dbt SCD Type-2 Merchant Attribution</text>
-
-          <rect x="586" y="62" width="242" height="82" rx="7" fill="#ffffff" stroke="#fdba74"/>
-          <text x="598" y="82" fill="#0f172a" font-size="12" font-weight="700">Merchant M_07 · Version 1</text>
-          <text x="598" y="100" fill="#475569" font-size="11">• valid: 00:00Z → 03:00Z</text>
-          <text x="598" y="116" fill="#15803d" font-size="11" font-weight="600">• tier=LOW · mdr=180 bps</text>
-          <text x="598" y="132" fill="#475569" font-size="11">← Payment @ 01:30Z joins V1!</text>
-
-          <rect x="846" y="62" width="242" height="82" rx="7" fill="#ffffff" stroke="#fdba74"/>
-          <text x="858" y="82" fill="#0f172a" font-size="12" font-weight="700">Merchant M_07 · Version 2</text>
-          <text x="858" y="100" fill="#475569" font-size="11">• valid: 03:00Z → NULL (current)</text>
-          <text x="858" y="116" fill="#b91c1c" font-size="11" font-weight="600">• tier=HIGH_RISK · mdr=295 bps</text>
-          <text x="858" y="132" fill="#475569" font-size="11">← Payment @ 04:15Z joins V2!</text>
-
-          <rect x="586" y="162" width="502" height="74" rx="7" fill="#0f172a"/>
-          <text x="600" y="185" fill="#5eead4" font-size="11.2" font-family="Consolas, monospace">ON p.merchant_id = m.merchant_id AND p.event_ts &gt;= m.valid_from</text>
-          <text x="600" y="204" fill="#f8fafc" font-size="11.2" font-family="Consolas, monospace">AND (p.event_ts &lt; m.valid_to OR m.valid_to IS NULL)</text>
-          <text x="600" y="223" fill="#94a3b8" font-size="10.8">Eliminates retroactive MDR fee &amp; risk misstatement across historical periods</text>
-        </svg>
+        <!-- dg:begin sl-iceberg --><figure class="dg-fig"><figcaption class="dg-fig-bar"><span class="dg-fig-title">Iceberg-style snapshot lineage and valid-time SCD Type-2 point-in-time join</span><button type="button" class="dg-expand" aria-haspopup="dialog">Expand</button></figcaption><div class="dg-fig-scroll"><svg class="dg" viewBox="0 0 1080 494" role="img" aria-labelledby="sl3-title sl3-desc" font-family="system-ui,-apple-system,&#x27;Segoe UI&#x27;,Roboto,&#x27;Helvetica Neue&#x27;,Arial,sans-serif"><title id="sl3-title">Iceberg-style snapshot lineage and valid-time SCD Type-2 point-in-time join</title><desc id="sl3-desc">Left: three Iceberg-style snapshots. Snapshot 1 has schema id 0 and 12 small Parquet files. Snapshot 2 evolves the schema with two extra columns and rewrites zero bytes. Snapshot 3 compacts N files into one Parquet file with identical row and cent sums, while time travel to snapshot 1 still works. Right: merchant M_07 has version 1 valid 00:00 to 03:00 with tier LOW and 180 bps, and version 2 valid from 03:00 with tier HIGH_RISK and 295 bps; a payment at 01:30 joins version 1 and a payment at 04:15 joins version 2.</desc><defs><filter id="sl3-sh" x="-8%" y="-8%" width="116%" height="126%" color-interpolation-filters="sRGB"><feDropShadow dx="0" dy="1" stdDeviation="1.2" flood-color="#0f172a" flood-opacity=".10"/><feDropShadow dx="0" dy="5" stdDeviation="6" flood-color="#0f172a" flood-opacity=".07"/></filter><filter id="sl3-shs" x="-10%" y="-30%" width="120%" height="170%" color-interpolation-filters="sRGB"><feDropShadow dx="0" dy="1" stdDeviation="1" flood-color="#0f172a" flood-opacity=".14"/></filter><linearGradient id="sl3-bandg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0f172a"/><stop offset="1" stop-color="#172033"/></linearGradient><linearGradient id="sl3-zg-emerald" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d1fae5" stop-opacity=".75"/><stop offset=".32" stop-color="#ecfdf5"/><stop offset="1" stop-color="#ecfdf5" stop-opacity=".55"/></linearGradient><linearGradient id="sl3-zg-orange" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffedd5" stop-opacity=".75"/><stop offset=".32" stop-color="#fff7ed"/><stop offset="1" stop-color="#fff7ed" stop-opacity=".55"/></linearGradient><linearGradient id="sl3-zg-slate" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f1f5f9" stop-opacity=".75"/><stop offset=".32" stop-color="#f8fafc"/><stop offset="1" stop-color="#f8fafc" stop-opacity=".55"/></linearGradient><marker id="sl3-ah-047857" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M1 1 L9 5 L1 9 Q3 5 1 1 z" fill="#047857"/></marker><marker id="sl3-ah-475569" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M1 1 L9 5 L1 9 Q3 5 1 1 z" fill="#475569"/></marker><pattern id="sl3-grid" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="1" fill="#e2e8f0"/></pattern><symbol id="sl3-ic-calendar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></symbol><symbol id="sl3-ic-file" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></symbol><symbol id="sl3-ic-layers" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 12.5l9 5 9-5"/><path d="M3 17l9 5 9-5"/></symbol><symbol id="sl3-ic-send" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4z"/></symbol><symbol id="sl3-ic-tag" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1"/></symbol></defs><rect width="1080" height="494" rx="14" fill="url(#sl3-grid)"/><g class="dg-z" data-id="pa"><rect x="12" y="12" width="516" height="470" rx="16" fill="url(#sl3-zg-emerald)" stroke="#a7f3d0" stroke-width="1.4"/><rect x="26" y="24" width="28" height="28" rx="9" fill="#047857"/><use href="#sl3-ic-layers" x="32" y="30" width="16" height="16" color="#ffffff"/><text x="64" y="42" fill="#0f172a" font-size="14.5" font-weight="700">Iceberg-style (PyArrow) snapshots</text><text x="64" y="59" fill="#047857" font-size="11.5" font-weight="500">Schema evolution and compaction keep AS OF time travel intact</text></g><g class="dg-z" data-id="pb"><rect x="552" y="12" width="516" height="470" rx="16" fill="url(#sl3-zg-orange)" stroke="#fed7aa" stroke-width="1.4"/><rect x="566" y="24" width="28" height="28" rx="9" fill="#c2410c"/><use href="#sl3-ic-calendar" x="572" y="30" width="16" height="16" color="#ffffff"/><text x="604" y="42" fill="#0f172a" font-size="14.5" font-weight="700">Valid-time dbt SCD Type-2 attribution</text><text x="604" y="59" fill="#c2410c" font-size="11.5" font-weight="500">Point-in-time join stops retroactive MDR and risk misstatement</text></g><g class="dg-e" data-edge="e-s12" data-from="s1" data-to="s2"><path d="M166,178 L202,178" fill="none" stroke="#047857" stroke-width="2.2" stroke-linecap="round" marker-end="url(#sl3-ah-047857)"/></g><g class="dg-e" data-edge="e-s23" data-from="s2" data-to="s3"><path d="M338,178 L374,178" fill="none" stroke="#047857" stroke-width="2.2" stroke-linecap="round" marker-end="url(#sl3-ah-047857)"/></g><g class="dg-e" data-edge="e-p1" data-from="" data-to="v1"><path d="M695.5,111 L695.5,130" fill="none" stroke="#475569" stroke-width="2.0" stroke-linecap="round" marker-end="url(#sl3-ah-475569)"/></g><g class="dg-e" data-edge="e-p2" data-from="" data-to="v2"><path d="M907,111 L907,130" fill="none" stroke="#475569" stroke-width="2.0" stroke-linecap="round" marker-end="url(#sl3-ah-475569)"/></g><g class="dg-n" data-id="s1"><rect x="30" y="76" width="136" height="204" rx="12" fill="#ffffff" stroke="#a7f3d0" stroke-width="1.2" filter="url(#sl3-sh)"/><text x="42" y="100.8" fill="#0f172a" font-size="13.5" font-weight="700">Snapshot 1 (v1)</text><text x="42" y="124.5" fill="#475569" font-size="11.5">schema id 0, 8</text><text x="42" y="140.5" fill="#475569" font-size="11.5">columns</text><text x="42" y="156.5" fill="#475569" font-size="11.5">12 micro Parquet</text><text x="42" y="172.5" fill="#475569" font-size="11.5">files</text><rect x="42" y="186" width="97.2" height="20" rx="10" fill="#ecfdf5" stroke="#a7f3d0"/><text x="90.6" y="199.8" text-anchor="middle" fill="#047857" font-size="11" font-weight="700">time-travelable</text></g><g class="dg-n" data-id="s2"><rect x="202" y="76" width="136" height="204" rx="12" fill="#ffffff" stroke="#a7f3d0" stroke-width="1.2" filter="url(#sl3-sh)"/><text x="214" y="100.8" fill="#0f172a" font-size="13.5" font-weight="700">Snapshot 2 (v2)</text><text x="214" y="124.5" fill="#475569" font-size="11.5">schema id 1, +2</text><text x="214" y="140.5" fill="#475569" font-size="11.5">columns</text><text x="214" y="156.5" fill="#475569" font-size="11.5">0-byte rewrite of</text><text x="214" y="172.5" fill="#475569" font-size="11.5">snapshot 1</text><rect x="214" y="186" width="71.9" height="20" rx="10" fill="#ecfdf5" stroke="#a7f3d0"/><text x="250" y="199.8" text-anchor="middle" fill="#047857" font-size="11" font-weight="700">ID mapped</text></g><g class="dg-n" data-id="s3"><rect x="374" y="76" width="136" height="204" rx="12" fill="#ffffff" stroke="#a7f3d0" stroke-width="1.2" filter="url(#sl3-sh)"/><text x="386" y="100.8" fill="#0f172a" font-size="13.5" font-weight="700">Snapshot 3</text><text x="386" y="117.8" fill="#0f172a" font-size="13.5" font-weight="700">(compact)</text><text x="386" y="141.5" fill="#475569" font-size="11.5">op replace (bin-pack)</text><text x="386" y="157.5" fill="#475569" font-size="11.5">N files become 1</text><text x="386" y="173.5" fill="#475569" font-size="11.5">Parquet</text><rect x="386" y="187" width="99.7" height="20" rx="10" fill="#ecfdf5" stroke="#a7f3d0"/><text x="435.8" y="200.8" text-anchor="middle" fill="#047857" font-size="11" font-weight="700">cents match S2</text></g><g class="dg-note" data-id="meta"><rect x="30" y="292" width="480" height="53" rx="10" fill="#ecfdf5" stroke="#a7f3d0"/><rect x="30" y="300" width="4" height="37" rx="2" fill="#10b981"/><use href="#sl3-ic-file" x="44" y="309.5" width="18" height="18" color="#047857"/><text x="70" y="309" fill="#0f172a" font-size="12.0"><tspan font-family="ui-monospace,SFMono-Regular,Consolas,'Liberation Mono',monospace" font-size="11.28">metadata.json</tspan>: format-version 2, snapshots[], snapshot-log[], Parquet</text><text x="70" y="325.5" fill="#0f172a" font-size="12.0">column stats</text></g><g class="dg-code" data-id="tt"><rect x="30" y="354" width="480" height="79.2" rx="12" fill="#0b1220" stroke="#1e293b" filter="url(#sl3-sh)"/><circle cx="46" cy="369" r="4" fill="#fb7185"/><circle cx="60" cy="369" r="4" fill="#fbbf24"/><circle cx="74" cy="369" r="4" fill="#34d399"/><text x="92" y="373" fill="#94a3b8" font-size="11" font-weight="600">time travel</text><line x1="30" y1="383" x2="510" y2="383" stroke="#1e293b"/><text x="44" y="395" font-family="ui-monospace,SFMono-Regular,Consolas,'Liberation Mono',monospace" font-size="11" xml:space="preserve"><tspan fill="#94a3b8">$ </tspan><tspan fill="#e2e8f0">lakectl time-travel </tspan><tspan fill="#5eead4">--snapshot-id 1</tspan></text><text x="44" y="412.6" font-family="ui-monospace,SFMono-Regular,Consolas,'Liberation Mono',monospace" font-size="11" xml:space="preserve"><tspan fill="#94a3b8"># restores snapshot 1 while snapshot 3 keeps serving compacted v2</tspan></text></g><g class="dg-n" data-id="v1"><rect x="570" y="130" width="235" height="100" rx="12" fill="#ffffff" stroke="#fed7aa" stroke-width="1.2" filter="url(#sl3-sh)"/><rect x="582" y="142" width="30" height="30" rx="9" fill="#ffedd5"/><use href="#sl3-ic-tag" x="588" y="148" width="18" height="18" color="#c2410c"/><text x="622" y="161.3" fill="#0f172a" font-size="13.5" font-weight="700">M_07 · version 1</text><text x="582" y="191.5" fill="#0f172a" font-size="11.5" font-weight="600">valid 00:00Z to 03:00Z</text><text x="582" y="207.5" fill="#047857" font-size="11.5" font-weight="600">tier LOW, MDR 180 bps</text></g><g class="dg-n" data-id="v2"><rect x="817" y="130" width="233" height="100" rx="12" fill="#ffffff" stroke="#fed7aa" stroke-width="1.2" filter="url(#sl3-sh)"/><rect x="829" y="142" width="30" height="30" rx="9" fill="#ffedd5"/><use href="#sl3-ic-tag" x="835" y="148" width="18" height="18" color="#c2410c"/><text x="869" y="161.3" fill="#0f172a" font-size="13.5" font-weight="700">M_07 · version 2</text><text x="829" y="191.5" fill="#0f172a" font-size="11.5" font-weight="600">valid 03:00Z to NULL (current)</text><text x="829" y="207.5" fill="#be123c" font-size="11.5" font-weight="600">tier HIGH_RISK, MDR 295 bps</text></g><g class="dg-code" data-id="sql"><rect x="570" y="352" width="480" height="96.8" rx="12" fill="#0b1220" stroke="#1e293b" filter="url(#sl3-sh)"/><circle cx="586" cy="367" r="4" fill="#fb7185"/><circle cx="600" cy="367" r="4" fill="#fbbf24"/><circle cx="614" cy="367" r="4" fill="#34d399"/><text x="632" y="371" fill="#94a3b8" font-size="11" font-weight="600">dbt point-in-time join</text><line x1="570" y1="381" x2="1050" y2="381" stroke="#1e293b"/><text x="584" y="393" font-family="ui-monospace,SFMono-Regular,Consolas,'Liberation Mono',monospace" font-size="11" xml:space="preserve"><tspan fill="#f0abfc">ON </tspan><tspan fill="#5eead4">p.merchant_id = m.merchant_id</tspan></text><text x="584" y="410.6" font-family="ui-monospace,SFMono-Regular,Consolas,'Liberation Mono',monospace" font-size="11" xml:space="preserve"><tspan fill="#f0abfc">AND </tspan><tspan fill="#e2e8f0">p.event_ts &gt;= m.valid_from</tspan></text><text x="584" y="428.2" font-family="ui-monospace,SFMono-Regular,Consolas,'Liberation Mono',monospace" font-size="11" xml:space="preserve"><tspan fill="#f0abfc">AND </tspan><tspan fill="#e2e8f0">(p.event_ts &lt; m.valid_to </tspan><tspan fill="#f0abfc">OR </tspan><tspan fill="#e2e8f0">m.valid_to IS NULL)</tspan></text></g><rect x="44" y="230" width="12" height="12" rx="3" fill="#a7f3d0" stroke="#059669" stroke-opacity=".6"/><rect x="61" y="230" width="12" height="12" rx="3" fill="#a7f3d0" stroke="#059669" stroke-opacity=".6"/><rect x="78" y="230" width="12" height="12" rx="3" fill="#a7f3d0" stroke="#059669" stroke-opacity=".6"/><rect x="95" y="230" width="12" height="12" rx="3" fill="#a7f3d0" stroke="#059669" stroke-opacity=".6"/><rect x="112" y="230" width="12" height="12" rx="3" fill="#a7f3d0" stroke="#059669" stroke-opacity=".6"/><rect x="129" y="230" width="12" height="12" rx="3" fill="#a7f3d0" stroke="#059669" stroke-opacity=".6"/><rect x="44" y="247" width="12" height="12" rx="3" fill="#a7f3d0" stroke="#059669" stroke-opacity=".6"/><rect x="61" y="247" width="12" height="12" rx="3" fill="#a7f3d0" stroke="#059669" stroke-opacity=".6"/><rect x="78" y="247" width="12" height="12" rx="3" fill="#a7f3d0" stroke="#059669" stroke-opacity=".6"/><rect x="95" y="247" width="12" height="12" rx="3" fill="#a7f3d0" stroke="#059669" stroke-opacity=".6"/><rect x="112" y="247" width="12" height="12" rx="3" fill="#a7f3d0" stroke="#059669" stroke-opacity=".6"/><rect x="129" y="247" width="12" height="12" rx="3" fill="#a7f3d0" stroke="#059669" stroke-opacity=".6"/><rect x="216" y="230" width="12" height="12" rx="3" fill="#a7f3d0" stroke="#059669" stroke-opacity=".6"/><rect x="233" y="230" width="12" height="12" rx="3" fill="#a7f3d0" stroke="#059669" stroke-opacity=".6"/><rect x="250" y="230" width="12" height="12" rx="3" fill="#a7f3d0" stroke="#059669" stroke-opacity=".6"/><rect x="267" y="230" width="12" height="12" rx="3" fill="#a7f3d0" stroke="#059669" stroke-opacity=".6"/><rect x="284" y="230" width="12" height="12" rx="3" fill="#6ee7b7" stroke="#059669" stroke-opacity=".6"/><rect x="301" y="230" width="12" height="12" rx="3" fill="#6ee7b7" stroke="#059669" stroke-opacity=".6"/><rect x="216" y="247" width="12" height="12" rx="3" fill="#a7f3d0" stroke="#059669" stroke-opacity=".6"/><rect x="233" y="247" width="12" height="12" rx="3" fill="#a7f3d0" stroke="#059669" stroke-opacity=".6"/><rect x="250" y="247" width="12" height="12" rx="3" fill="#a7f3d0" stroke="#059669" stroke-opacity=".6"/><rect x="267" y="247" width="12" height="12" rx="3" fill="#a7f3d0" stroke="#059669" stroke-opacity=".6"/><rect x="284" y="247" width="12" height="12" rx="3" fill="#6ee7b7" stroke="#059669" stroke-opacity=".6"/><rect x="301" y="247" width="12" height="12" rx="3" fill="#6ee7b7" stroke="#059669" stroke-opacity=".6"/><rect x="388" y="230" width="108" height="29" rx="6" fill="#6ee7b7" stroke="#047857"/><text x="442" y="249" text-anchor="middle" fill="#064e3b" font-size="11.5" font-weight="700">1 Parquet file</text><rect x="634.5" y="89" width="121.9" height="22" rx="11" fill="#f8fafc" stroke="#e2e8f0"/><use href="#sl3-ic-send" x="642.5" y="93" width="14" height="14" color="#334155"/><text x="659.5" y="104" fill="#334155" font-size="11" font-weight="700">Payment 01:30Z</text><rect x="846" y="89" width="121.9" height="22" rx="11" fill="#f8fafc" stroke="#e2e8f0"/><use href="#sl3-ic-send" x="854" y="93" width="14" height="14" color="#334155"/><text x="871" y="104" fill="#334155" font-size="11" font-weight="700">Payment 04:15Z</text><line x1="580" y1="292" x2="1042" y2="292" stroke="#64748b" stroke-width="2" stroke-linecap="round"/><line x1="657" y1="292" x2="657" y2="297" stroke="#64748b" stroke-opacity=".55"/><line x1="734" y1="292" x2="734" y2="297" stroke="#64748b" stroke-opacity=".55"/><line x1="888" y1="292" x2="888" y2="297" stroke="#64748b" stroke-opacity=".55"/><line x1="965" y1="292" x2="965" y2="297" stroke="#64748b" stroke-opacity=".55"/><line x1="580" y1="287" x2="580" y2="300" stroke="#64748b" stroke-width="1.6"/><text x="580" y="316" text-anchor="middle" fill="#475569" font-size="11" font-weight="600">00:00</text><line x1="811" y1="287" x2="811" y2="300" stroke="#64748b" stroke-width="1.6"/><text x="811" y="316" text-anchor="middle" fill="#475569" font-size="11" font-weight="600">03:00</text><line x1="1042" y1="287" x2="1042" y2="300" stroke="#64748b" stroke-width="1.6"/><text x="1042" y="316" text-anchor="middle" fill="#475569" font-size="11" font-weight="600">06:00</text><line x1="811" y1="234" x2="811" y2="292" stroke="#ea580c" stroke-width="1.6" stroke-dasharray="4 4" stroke-linecap="round"/></svg></div></figure><!-- dg:end sl-iceberg -->
       </div>
     </div>
   </section>
 
   <section id="panel-evals" class="panel" role="tabpanel" aria-labelledby="tab-evals">
     <div class="card">
-      <h2>12-Scenario Golden Chaos &amp; Conservation Gate (<code>lakectl eval</code>)</h2>
+      <h2>14-Scenario Chaos &amp; Conservation Gate (<code>lakectl eval</code>)</h2>
       <p class="sub">CI fails immediately if any invariant regresses, a single cent drifts across any of the 6 ISO-4217 currencies, or any warehouse dialect fails AST parsing.</p>
-      <table>
+      <div class="tbl-scroll"><table>
         <thead>
           <tr><th>ID</th><th>Primitive Gated</th><th>Injected Chaos / Condition</th><th>Deterministic CI Assertion</th><th>Status</th></tr>
         </thead>
         <tbody>
           <tr><td><code>S-01</code></td><td>Schema Evolution (<code>BACKWARD</code>)</td><td>Add optional <code>sca_3ds_status</code> &amp; <code>device_risk_score</code> in <code>v2.yaml</code></td><td>Registry accepts <code>v1 → v2</code> seamlessly</td><td><span class="badge">PASS</span></td></tr>
           <tr><td><code>S-02</code></td><td>Breaking Contract Block</td><td>Rename <code>amount_minor → amount_cents</code> &amp; drop <code>corridor</code> in <code>v3</code></td><td>Registry rejects pre-ingest with explicit rule violations</td><td><span class="badge">PASS</span></td></tr>
-          <tr><td><code>S-03</code></td><td>Poison-Pill DLQ Quarantine</td><td>1% malformed negative amounts &amp; invalid currency codes</td><td>Quarantined in <code>bronze.dlq_quarantine</code>; 0 consumer crashes</td><td><span class="badge">PASS</span></td></tr>
-          <tr><td><code>S-04</code></td><td>Out-of-Order Jitter (&lt;120s)</td><td>8% events delayed 15s–110s behind max <code>event_ts</code></td><td>Bucketed into true historical <code>event_ts</code> 1m/5m window</td><td><span class="badge">PASS</span></td></tr>
+          <tr><td><code>S-03</code></td><td>Poison-Pill DLQ Quarantine</td><td>1% poison events (zero amount, empty merchant, bad status, short card number)</td><td>Quarantined in the redacted DLQ (<code>quarantine/*.jsonl</code>); 0 consumer crashes</td><td><span class="badge">PASS</span></td></tr>
+          <tr><td><code>S-04</code></td><td>Out-of-Order Jitter (&lt;120s)</td><td>8% events delayed 65s–110s behind max <code>event_ts</code></td><td>Bucketed into true historical <code>event_ts</code> 1m/5m window</td><td><span class="badge">PASS</span></td></tr>
           <tr><td><code>S-05</code></td><td>Late Straggler Cutoff (&gt;120s)</td><td>2% events arriving &gt;120s behind active watermark</td><td>Routed to DLQ (<code>LATE_BEYOND_WATERMARK</code>); closed windows immutable</td><td><span class="badge">PASS</span></td></tr>
           <tr><td><code>S-06</code></td><td>At-Least-Once Broker Replay</td><td>5% duplicate messages replayed with identical <code>payment_id</code></td><td><code>0</code> duplicate settlements in Silver &amp; Gold</td><td><span class="badge">PASS</span></td></tr>
-          <tr><td><code>S-07</code></td><td>PCI PAN Zero-Leakage</td><td>Raw 16-digit card numbers at producer ingress</td><td>HMAC-SHA256 <code>tok_*</code> only; <code>0</code> raw PANs in Parquet/DuckDB</td><td><span class="badge">PASS</span></td></tr>
-          <tr><td><code>S-08</code></td><td>Iceberg v2 Time-Travel</td><td>Query Silver <code>AS OF</code> Snapshot #1 after v2 schema evolution</td><td>Exact Snapshot #1 row count &amp; schema restored</td><td><span class="badge">PASS</span></td></tr>
+          <tr><td><code>S-07</code></td><td>Card-Number Leakage Scan</td><td>Raw card numbers at the producer edge</td><td>HMAC-SHA256 <code>tok_*</code> only; <code>0</code> card numbers in 15 sinks (broker, DLQs, Silver, Gold, telemetry, manifests)</td><td><span class="badge">PASS</span></td></tr>
+          <tr><td><code>S-08</code></td><td>Iceberg-style Time-Travel</td><td>Query Silver <code>AS OF</code> Snapshot #1 after v2 schema evolution</td><td>Exact Snapshot #1 row count &amp; schema restored</td><td><span class="badge">PASS</span></td></tr>
           <tr><td><code>S-09</code></td><td>Small-File Bin-Pack Compaction</td><td>Compact fragmented micro-batch Parquet files into target file(s)</td><td>File count reduced; 0 row loss &amp; 0 minor-unit drift</td><td><span class="badge">PASS</span></td></tr>
-          <tr><td><code>S-10</code></td><td>Bitemporal SCD2 PIT Attribution</td><td>12 merchants shift risk tier &amp; MDR bps at <code>T+03:00Z</code></td><td><code>T+01:30Z</code> gets old MDR; <code>T+04:15Z</code> gets new MDR</td><td><span class="badge">PASS</span></td></tr>
-          <tr><td><code>S-11</code></td><td>Zero-Cent Conservation</td><td>All 5,000 events across <code>AED, INR, EUR, GBP, USD, SGD</code></td><td><code>Bronze == Silver + Replays + DLQ</code> &amp; <code>Silver == Gold</code> (0 drift)</td><td><span class="badge">PASS</span></td></tr>
-          <tr><td><code>S-12</code></td><td>Multi-Warehouse SQL Parity</td><td>Transpile canonical SCD2 &amp; Gold SQL via <code>sqlglot</code></td><td>Valid AST round-trip on <code>Snowflake</code>, <code>Databricks</code> &amp; <code>BigQuery</code></td><td><span class="badge">PASS</span></td></tr>
+          <tr><td><code>S-10</code></td><td>Valid-time SCD2 PIT Attribution</td><td>12 merchants shift risk tier &amp; MDR bps at <code>T+03:00Z</code></td><td><code>T+01:30Z</code> gets old MDR; <code>T+04:15Z</code> gets new MDR</td><td><span class="badge">PASS</span></td></tr>
+          <tr><td><code>S-11</code></td><td>Zero-Cent Conservation</td><td>All 5,000 events across <code>AED, INR, EUR, GBP, USD, SGD</code></td><td><code>Input == Silver + Replays + Conflicts + DLQ buckets</code> &amp; <code>Silver == Gold</code> (0 drift)</td><td><span class="badge">PASS</span></td></tr>
+          <tr><td><code>S-12</code></td><td>Multi-Dialect SQL Transpile</td><td>Transpile canonical SCD2 &amp; Gold SQL via <code>sqlglot</code></td><td>Output parses (not executed) for <code>Snowflake</code>, <code>Databricks</code> &amp; <code>BigQuery</code></td><td><span class="badge">PASS</span></td></tr>
+          <tr><td><code>S-13</code></td><td>Future-Timestamp Poisoning</td><td>One event with <code>event_ts</code> in 2099 among legitimate traffic</td><td>Edge bound rejects it; watermark jump guard holds; late DLQ stays at baseline</td><td><span class="badge">PASS</span></td></tr>
+          <tr><td><code>S-14</code></td><td>Crash-Restart Idempotency</td><td>Crash between the Silver commit and the offset commit, then restart</td><td>Restart skips committed batches; <code>0</code> duplicate Silver rows</td><td><span class="badge">PASS</span></td></tr>
         </tbody>
-      </table>
+      </table></div>
     </div>
   </section>
 
   <section id="panel-clouds" class="panel" role="tabpanel" aria-labelledby="tab-clouds">
     <div class="card">
       <h2>Multi-Cloud Production Rosetta (AWS · Databricks · Snowflake · GCP)</h2>
-      <p class="sub">Every local hermetic module maps 1-to-1 onto enterprise cloud primitives provisioned under <code>infra/terraform/</code>.</p>
-      <table>
+      <p class="sub">Each local module corresponds conceptually to a cloud primitive. The Terraform under <code>infra/terraform/</code> is reference code for the AWS and Databricks columns (validated in CI, never applied); the GCP column is a design mapping.</p>
+      <div class="tbl-scroll"><table>
         <thead>
           <tr><th>Architecture Zone</th><th>Hermetic Repo Module</th><th>AWS Native (<code>infra/terraform/aws_iceberg_lakehouse</code>)</th><th>Databricks Lakehouse (<code>infra/terraform/databricks_unity_catalog</code>)</th><th>GCP Equivalent</th></tr>
         </thead>
         <tbody>
-          <tr><td><strong>Ingress Stream</strong></td><td><code>broker.py</code> in-process log (optional Redpanda compose)</td><td>Amazon MSK Serverless (IAM Auth, TLS)</td><td>Kafka / Confluent → Auto Loader</td><td>Cloud Pub/Sub (Ordering + DLQ)</td></tr>
-          <tr><td><strong>Schema Contract</strong></td><td><code>contracts.py</code> (<code>BACKWARD</code>)</td><td>AWS Glue Schema Registry</td><td>Unity Catalog Volume / Schema Enforcement</td><td>Pub/Sub Avro Schema + Dataplex</td></tr>
+          <tr><td><strong>Ingress Stream</strong></td><td><code>broker.py</code> in-process log (the pipeline does not consume the Redpanda in compose)</td><td>Amazon MSK Serverless (IAM Auth, TLS)</td><td>Kafka / Confluent → Auto Loader</td><td>Cloud Pub/Sub (Ordering + DLQ)</td></tr>
+          <tr><td><strong>Schema Contract</strong></td><td><code>contracts.py</code> (<code>BACKWARD</code>)</td><td>AWS Glue Schema Registry</td><td>Unity Catalog Volume / Schema Enforcement</td><td>Pub/Sub topic schema (Avro or Protobuf)</td></tr>
           <tr><td><strong>Stream Compute</strong></td><td><code>watermark.py</code> + <code>spark_streaming.py</code></td><td>EMR Serverless Spark / Managed Flink</td><td>Lakeflow / DLT + Photon + AQE + <code>withWatermark</code></td><td>Dataproc Serverless Spark / Dataflow</td></tr>
-          <tr><td><strong>Open Lakehouse</strong></td><td><code>iceberg_store.py</code> (Iceberg v2)</td><td>S3 + Glue Iceberg Catalog + Athena v3</td><td>Unity Catalog Managed Iceberg / Delta UniForm + Liquid Clustering</td><td>BigLake Managed Iceberg-style tables</td></tr>
+          <tr><td><strong>Open Lakehouse</strong></td><td><code>iceberg_store.py</code> (Iceberg-style)</td><td>S3 + Glue Iceberg Catalog + Athena v3</td><td>Unity Catalog Managed Iceberg / Delta UniForm + Liquid Clustering</td><td>BigLake Iceberg tables</td></tr>
           <tr><td><strong>Serving &amp; SCD2</strong></td><td><code>dbt/</code> + <code>marts.py</code> + <code>sqlglot</code></td><td><code>dbt-athena</code> / <code>dbt-redshift</code></td><td><code>dbt-databricks</code> + Row Filters &amp; Column Masks</td><td><code>dbt-bigquery</code> + Policy Tags</td></tr>
         </tbody>
-      </table>
+      </table></div>
     </div>
   </section>
 
   <section id="panel-sql" class="panel" role="tabpanel" aria-labelledby="tab-sql">
     <div class="card">
-      <h2>Bitemporal SCD Type-2 Point-in-Time Join &amp; Multi-Dialect Transpilation</h2>
-      <p class="sub">Canonical SQL compiled by <code>dbt</code> and verified across Snowflake, Databricks Spark SQL, and BigQuery via <code>lakectl transpile --dialect all</code>.</p>
+      <h2>Valid-time SCD Type-2 Point-in-Time Join &amp; Multi-Dialect Transpilation</h2>
+      <p class="sub">Canonical SQL compiled by <code>dbt</code> and transpiled to Snowflake, Databricks Spark SQL, and BigQuery (parsed, not executed) via <code>lakectl transpile --dialect all</code>.</p>
       <div class="grid-2">
         <div>
           <h3>Point-in-Time Merchant Attribution (<code>int_payments_pit_enriched</code>)</h3>
@@ -521,9 +521,9 @@
   m.risk_tier AS historical_risk_tier,
   m.mdr_bps   AS historical_mdr_bps,
   p.amount_minor,
-  ROUND((p.amount_minor * m.mdr_bps) / 10000.0, 0) AS fee_minor
+  (p.amount_minor * m.mdr_bps + 5000) // 10000 AS fee_minor  -- integer half-up
 FROM silver_cleared_payments AS p
-INNER JOIN dim_merchant_scd2 AS m
+LEFT JOIN dim_merchant_scd2 AS m  -- unmatched rows become UNATTRIBUTED
   ON p.merchant_id = m.merchant_id
  AND p.event_ts &gt;= m.valid_from
  AND (p.event_ts &lt; m.valid_to OR m.valid_to IS NULL);</pre>
@@ -532,24 +532,22 @@ INNER JOIN dim_merchant_scd2 AS m
           <h3>Zero-Cent Multi-Currency Conservation Check (<code>reconcile.py</code>)</h3>
 <pre>WITH ledger AS (
   SELECT currency,
-    SUM(bronze_minor) AS bronze_total,
-    SUM(silver_minor + replay_dup_minor
+    SUM(input_minor) AS input_total,
+    SUM(silver_minor + replay_dup_minor + conflict_minor
         + dlq_contract_minor + dlq_late_minor) AS accounted_total
   FROM currency_conservation_summary
   GROUP BY currency
 )
-SELECT currency, (bronze_total - accounted_total) AS cent_drift
+SELECT currency, (input_total - accounted_total) AS cent_drift
 FROM ledger
-WHERE bronze_total &lt;&gt; accounted_total; -- Asserts 0 rows</pre>
+WHERE input_total &lt;&gt; accounted_total; -- Asserts 0 rows</pre>
         </div>
       </div>
     </div>
   </section>
-
-  <footer>
-    Built by Garvit Khare · Synthetic data only ("AegisPay Global Clearing", <code>seed=42</code>) · MIT License.
-  </footer>
 </main>
+
+<footer><div class="wrap">Built by Garvit Khare · Synthetic data only ("AegisPay Global Clearing", <code>seed=42</code>) · MIT License.</div></footer>
 
 <script>
 (function(){
@@ -573,5 +571,138 @@ WHERE bronze_total &lt;&gt; accounted_total; -- Asserts 0 rows</pre>
   });
 })();
 </script>
+<script>
+(function () {
+  var tabs = [].slice.call(document.querySelectorAll('[role="tab"]'));
+  function selected() { return tabs.filter(function (t) { return t.getAttribute('aria-selected') === 'true'; })[0]; }
+  function syncHash() {
+    var t = selected();
+    if (t && t.id) { try { history.replaceState(null, '', '#' + t.id); } catch (e) {} }
+  }
+  function fromHash() {
+    var id; try { id = decodeURIComponent(location.hash.slice(1)); } catch (e) { return; }
+    if (!id) return;
+    var t = tabs.filter(function (x) { return x.id === id || x.getAttribute('aria-controls') === id; })[0];
+    if (t && t !== selected()) t.click();
+  }
+  tabs.forEach(function (t) {
+    t.addEventListener('click', function () { setTimeout(syncHash, 0); });
+    t.addEventListener('keydown', function (e) {
+      if (e.key === 'Home' || e.key === 'End') {
+        e.preventDefault();
+        var n = e.key === 'Home' ? tabs[0] : tabs[tabs.length - 1];
+        n.click(); n.focus();
+      } else { setTimeout(syncHash, 0); }
+    });
+  });
+  addEventListener('hashchange', fromHash);
+  fromHash();
+
+  var dlg = document.createElement('dialog');
+  dlg.className = 'dgm-dialog';
+  dlg.setAttribute('aria-label', 'Diagram, full size');
+  dlg.innerHTML = '<div class="dgm-bar"><strong class="dgm-title"></strong><button type="button" class="dgm-close">Close</button></div><div class="dgm-body"></div>';
+  document.body.appendChild(dlg);
+  var body = dlg.querySelector('.dgm-body'), ttl = dlg.querySelector('.dgm-title'), opener = null;
+  dlg.querySelector('.dgm-close').addEventListener('click', function () { dlg.close(); });
+  dlg.addEventListener('click', function (e) { if (e.target === dlg) dlg.close(); });
+  dlg.addEventListener('close', function () { body.textContent = ''; if (opener) opener.focus(); });
+  function esc(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+
+  [].slice.call(document.querySelectorAll('svg[role="img"]')).forEach(function (svg) {
+    var vb = svg.viewBox && svg.viewBox.baseVal;
+    if (!vb || vb.width < 300) return;
+    var box = svg.parentElement;
+    var tEl = svg.querySelector('title');
+    var label = (tEl && tEl.textContent) || svg.getAttribute('aria-label') || 'Diagram';
+    var fig = svg.closest('.dg-fig');
+    var b = fig && fig.querySelector('.dg-expand');
+    if (b) { b.setAttribute('aria-label', 'Expand diagram: ' + label); } else {
+      b = document.createElement('button');
+      b.type = 'button'; b.className = 'dgm-btn'; b.textContent = 'Expand diagram';
+      b.setAttribute('aria-label', 'Expand diagram: ' + label);
+      box.parentElement.insertBefore(b, box);
+    }
+    b.addEventListener('click', function () {
+      var clone = svg.cloneNode(true);
+      clone.removeAttribute('aria-labelledby');
+      clone.setAttribute('aria-label', label);
+      var ids = [].slice.call(clone.querySelectorAll('[id]')).map(function (n) { return n.id; });
+      var html = clone.outerHTML;
+      ids.forEach(function (id) {
+        var e = esc(id);
+        html = html.replace(new RegExp('id="' + e + '"', 'g'), 'id="' + id + '-x"')
+                   .replace(new RegExp('url\\(#' + e + '\\)', 'g'), 'url(#' + id + '-x)')
+                   .replace(new RegExp('href="#' + e + '"', 'g'), 'href="#' + id + '-x"');
+      });
+      body.innerHTML = html;
+      var s = body.firstElementChild;
+      s.style.width = 'max(100%, ' + Math.round(vb.width * 1.3) + 'px)';
+      s.style.minWidth = '0'; s.style.height = 'auto';
+      ttl.textContent = label;
+      opener = b;
+      dlg.showModal();
+    });
+  });
+})();
+</script>
+<!-- dg:js:begin --><script>
+(function () {
+  /* dg: hover a card to highlight its connections */
+  [].slice.call(document.querySelectorAll('svg.dg')).forEach(function (svg) {
+    var nodes = [].slice.call(svg.querySelectorAll('.dg-n[data-id]'));
+    var edges = [].slice.call(svg.querySelectorAll('.dg-e[data-from]')).filter(function (e) { return e.getAttribute('data-from') || e.getAttribute('data-to'); });
+    if (!edges.length) return;
+    function clear() {
+      svg.classList.remove('dg-focus');
+      [].slice.call(svg.querySelectorAll('.dg-hl')).forEach(function (e) { e.classList.remove('dg-hl'); });
+    }
+    function focus(id) {
+      clear();
+      var keep = {};
+      keep[id] = true;
+      var hit = false;
+      edges.forEach(function (e) {
+        var f = e.getAttribute('data-from'), t = e.getAttribute('data-to');
+        if (f !== id && t !== id) return;
+        hit = true;
+        e.classList.add('dg-hl');
+        keep[f] = keep[t] = true;
+        var lab = svg.querySelector('.dg-el[data-edge="' + e.getAttribute('data-edge') + '"]');
+        if (lab) lab.classList.add('dg-hl');
+      });
+      if (!hit) return;
+      svg.classList.add('dg-focus');
+      nodes.forEach(function (n) { if (keep[n.getAttribute('data-id')]) n.classList.add('dg-hl'); });
+    }
+    nodes.forEach(function (n) {
+      n.addEventListener('mouseenter', function () { focus(n.getAttribute('data-id')); });
+      n.addEventListener('mouseleave', clear);
+    });
+  });
+})();
+</script><!-- dg:js:end -->
+<!-- site:js:begin --><script>
+(function () {
+  /* site: copy buttons on code blocks, back-to-top */
+  [].slice.call(document.querySelectorAll('pre')).forEach(function (pre) {
+    if (pre.querySelector('.copy-btn')) return;
+    var b = document.createElement('button');
+    b.type = 'button'; b.className = 'copy-btn'; b.textContent = 'Copy'; b.setAttribute('aria-label', 'Copy code to clipboard');
+    b.addEventListener('click', function () {
+      var c = pre.cloneNode(true), x = c.querySelector('.copy-btn'); if (x) x.remove();
+      var done = function (m) { b.textContent = m; setTimeout(function () { b.textContent = 'Copy'; }, 1600); };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(c.textContent).then(function () { done('Copied'); }, function () { done('Press Ctrl+C'); });
+      else done('Press Ctrl+C');
+    });
+    pre.appendChild(b);
+  });
+  var up = document.createElement('button');
+  up.type = 'button'; up.className = 'to-top'; up.textContent = '\u2191'; up.setAttribute('aria-label', 'Back to top');
+  up.addEventListener('click', function () { window.scrollTo({ top: 0, behavior: 'smooth' }); });
+  document.body.appendChild(up);
+  addEventListener('scroll', function () { up.classList.toggle('show', scrollY > 700); }, { passive: true });
+})();
+</script><!-- site:js:end -->
 </body>
 </html>

@@ -1,140 +1,175 @@
 # High-Level Design (HLD) — Streaming Payments Lakehouse & Data Contracts
 
-> **Scope & Synthetic Data Notice:** Reference Staff-grade streaming lakehouse architecture for regulated multi-currency payment clearing. Every payment, card token, merchant risk transition, and FX corridor belongs to a deterministic synthetic institution (**"AegisPay Global Clearing"**, `seed=42`, 6 ISO-4217 currencies). Zero employer or client code, schemas, or data are used.
+> **Scope & synthetic data notice:** A reference design and a small runnable implementation (`lakectl`) for multi-currency payment clearing. Every payment, card token, merchant risk transition and FX rate belongs to a deterministic synthetic institution ("AegisPay Global Clearing", `seed=42`, 6 ISO-4217 currencies). No employer or client code, schemas or data are used.
+>
+> **How to read this document:** sections 1-6 describe what the code in `src/lakectl/` does today. Anything that is a design target and is *not* implemented is in section 7 and labelled **Target design (not implemented)**.
 
 ---
 
-## 1. Problem Statement & Platform Engineering Axioms
+## 1. Problem Statement & Design Axioms
 
-Enterprise payment and financial telemetry platforms rarely fail inside isolated batch transformations; they fail at the **seams between distributed systems**. Four structural failure modes dominate production incidents:
+Payment platforms rarely fail inside a single batch transformation; they fail at the **seams between systems**. Four failure modes drive this design:
 
-1. **Silent Schema & PII Drift at Ingress:** Upstream microservices deploy renamed fields or emit unmasked 16-digit card PANs into Kafka topics, either crashing downstream Spark consumers at 02:00 UTC or contaminating immutable Bronze object storage with PCI-regulated data.
-2. **At-Least-Once Replay & Out-of-Order Skew:** Network retries replay `3%–8%` duplicate messages while cross-region packets arrive up to two minutes late. Grouping by processing wall-clock misstates regulatory settlement cutoffs, while naive append-only sinks double-count settled notional.
-3. **Lakehouse Small-File & Mutation Hazards:** Streaming micro-batches generate thousands of `40 KB` Parquet fragments per hour, degrading query planning by `10x–30x`, while uncoordinated compactions or schema alters corrupt concurrent readers on raw Hive-partitioned object stores.
-4. **Retroactive Dimensional Corruption (`SCD1` Trap):** Joining historical transactions against a mutable `dim_merchant` table applies *today's* upgraded risk tier (`HIGH_RISK`, `295 bps`) to *earlier* settlements executed when the merchant stood at `LOW` (`180 bps`), breaking audit reproducibility.
+1. **Silent schema and PII drift at ingress.** A producer renames a field, or emits an unmasked 16-digit card number into a topic, and either downstream jobs break or regulated data lands in storage.
+2. **At-least-once replay and out-of-order arrival.** Retries replay messages while cross-region packets arrive minutes late. Grouping by processing time misstates cutoffs, and append-only sinks double-count settled notional.
+3. **Small files and unversioned tables.** Micro-batches produce many small Parquet files, and in-place rewrites leave no way to read the table as it was.
+4. **Retroactive dimensional corruption (the `SCD1` trap).** Joining history against a mutable `dim_merchant` applies *today's* risk tier (`HIGH_RISK`, 295 bps) to settlements executed when the merchant was `LOW` (180 bps).
 
-### Three Non-Negotiable Platform Axioms
-- **Axiom 1 — Shift-Left Contracts & Zero Raw PAN Persistence:** Every event is validated against a `BACKWARD`-compatible contract and HMAC-tokenized *before* touching durable Lakehouse storage; invalid payloads land in a typed DLQ, never on the floor.
-- **Axiom 2 — Event-Time Determinism & Integer Conservation:** Windowing is governed strictly by event-time watermarks (`W(t) = max(event_ts) - 120s`), deduplicated on `payment_id`, and accounted in integer minor units where every cent is conserved across Bronze, Silver, and Quarantine.
-- **Axiom 3 — Snapshot-Isolated Open Storage & Bitemporal Serving:** Storage mutations (`v1 -> v2` schema evolution, `MERGE` upserts, bin-pack compaction) commit as atomic Apache Iceberg v2 snapshots, feeding bitemporal `dbt` SCD Type-2 marts compiled cleanly across `Snowflake`, `Databricks`, and `BigQuery`.
+### Three axioms the implementation holds to
+- **Axiom 1: contracts and tokenization at the producer edge.** Every raw event is validated against a YAML contract and its PAN is HMAC-tokenized *before* it is published to the broker; rejects go to a redacted DLQ. Identifier fields are format-constrained so a card number cannot be stored in them, and the DLQs keep only values that fit those formats, so no raw PAN should reach the broker, the DLQs, Silver, Gold, telemetry or metadata. Scenario `S-07` is a heuristic backstop scan of 17 sinks, not a proof.
+- **Axiom 2: event time and integer conservation.** Windowing uses event-time watermarks (`W = max(event_ts) - 120 s`), dedup is keyed on `payment_id`, and money is carried in integer minor units so that every event lands in exactly one bucket (verified by count) and the in-contract amounts conserve exactly per currency; events whose amount or currency is outside the contract carry no ledger amount and are counted separately.
+- **Axiom 3: versioned tables and history-correct joins.** Silver commits as snapshots (an Iceberg-style layout, not Apache Iceberg) and merchant history is a valid-time SCD Type 2 dimension joined at `event_ts`.
 
 ---
 
 ## 2. End-to-End 5-Zone Architecture
 
-The platform is organized into five left-to-right processing zones backed by a cross-cutting governance, observability, and Infrastructure-as-Code substrate.
+Five left-to-right zones with a cross-cutting substrate. Only the solid path runs in `lakectl run`.
 
 ```mermaid
 flowchart LR
-    subgraph Z1["Zone 1: Synthetic Producers (seed=42)"]
-        P1["ISO 20022 pacs.008 &amp;<br/>Card Clearing Generator"]
-        P2["Merchant Risk-Tier<br/>CDC Stream (LOW -> HIGH)"]
+    subgraph Z1["Zone 1: Synthetic source (seed=42)"]
+        P1["Card-clearing event generator<br/>(raw PAN held in memory as the<br/>simulated external producer)"]
+        P2["Reference data: 40-merchant change log<br/>+ 6-currency FX table (loaded, not streamed)"]
     end
 
-    subgraph Z2["Zone 2: Ingress &amp; Contract Gate"]
-        KFK["Kafka / Redpanda<br/>payments.clearing.v1"]
-        REG["BACKWARD Schema<br/>Contract Gate (v1 / v2)"]
-        TOK["HMAC-SHA256<br/>PCI PAN Tokenizer"]
+    subgraph Z2["Zone 2: Producer edge"]
+        REG["YAML contract gate<br/>(v1 before cutover, v2 after;<br/>BACKWARD check v1 to v2 / v3)"]
+        TOK["HMAC-SHA256 PAN token<br/>+ IP subnet mask"]
+        KFK["In-memory log (4 partitions)<br/>key = merchant_id, PAN-free records"]
     end
 
-    subgraph Z3["Zone 3: Stateful Stream Compute"]
-        WM["Watermark Engine<br/>W(t) = max(ts) - 120s"]
-        DED["Bounded Idempotency<br/>State (payment_id)"]
-        WIN["1m / 5m Tumbling<br/>Settlement Windows"]
-        SPK["PySpark Structured<br/>Streaming Adapter"]
+    subgraph Z3["Zone 3: Watermark engine"]
+        DED["payment_id ledger + payload fingerprint<br/>(replay vs conflict, horizon eviction)"]
+        WM["W = max(event_ts) - 120 s<br/>+ jump guard"]
+        WIN["1m tumbling + 5m sliding state<br/>(sealed at watermark, digest-checked)"]
     end
 
-    subgraph Z4["Zone 4: Open Lakehouse (Iceberg v2)"]
-        DLQ[("bronze.dlq_quarantine<br/>(Schema + >120s Late)")]
-        BRZ[("bronze.raw_events<br/>(Append + v1->v2 Evol)")]
-        SLV[("silver.cleared_payments<br/>(ACID MERGE + Bin-Pack)")]
+    subgraph Z4["Zone 4: Silver (Iceberg-style)"]
+        SLV[("silver_payments<br/>Parquet + JSON metadata<br/>6 micro-batch appends,<br/>additive schema evolution, compaction")]
     end
 
-    subgraph Z5["Zone 5: Serving &amp; Multi-Cloud SQL"]
-        SCD["dbt SCD Type-2<br/>scd2_dim_merchant"]
-        PIT["dbt PIT Fact Mart<br/>fct_merchant_settlement_pit"]
-        TRN["sqlglot AST Transpiler<br/>Snowflake | Databricks | BigQuery"]
+    subgraph Z5["Zone 5: Gold marts + SQL"]
+        GLD["DuckDB marts (valid-time SCD2)<br/>gold_marts.duckdb"]
+        TRN["sqlglot transpile + re-parse<br/>Snowflake | Databricks | BigQuery"]
     end
 
-    subgraph SUB["Cross-Cutting Platform Substrate"]
-        CON["6-Currency Zero-Cent Conservation Gate"]
-        OTL["OpenLineage + OpenTelemetry Spans"]
-        TFI["Terraform: AWS MSK/S3/Glue &amp; Databricks Unity Catalog"]
+    DLQ[("warehouse/quarantine/*.jsonl<br/>contract, late, conflict, outlier<br/>(PAN-redacted)")]
+
+    subgraph SUB["Cross-cutting"]
+        CON["Conservation check<br/>(6 currencies, late-share <= 5%)"]
+        TEL["JSON telemetry<br/>(counters, stage timings)"]
+        REF["Reference only: dbt, Terraform,<br/>Airflow DAG, PySpark adapter"]
     end
 
-    P1 & P2 --> KFK --> REG
-    REG -- "schema violation" --> DLQ
-    REG -- "conformant" --> TOK --> BRZ
-    TOK --> WM --> DED --> WIN --> SLV
-    WM -- "event_ts < W(t)" --> DLQ
-    SPK -. "production runtime" .-> WM
-    BRZ & SLV --> SCD & PIT --> TRN
-    SLV & DLQ -.-> CON
-    REG & WM & SLV & PIT -.-> OTL
+    P1 --> REG
+    REG -- "valid" --> TOK --> KFK --> DED --> WM --> WIN
+    REG -- "breach" --> DLQ
+    DED -- "conflict" --> DLQ
+    WM -- "late > 120 s / outlier" --> DLQ
+    WM -- "accepted rows" --> SLV
+    SLV --> GLD
+    P2 --> GLD
+    GLD --> TRN
+    SLV & DLQ & GLD -.-> CON
+    CON -.-> TEL
 ```
 
 ---
 
-## 3. Stateful Stream Semantics & Zero-Cent Financial Conservation
+## 3. Stream Semantics & Zero-Cent Conservation
 
-### 3.1 Bounded Out-of-Order Watermarking (`W(t)`)
-In distributed clearing networks, payment authorization and settlement confirmations traverse heterogeneous regional switches (`US-EU`, `UK-SG`, `AE-IN`). Let $E = \{e_1, e_2, \dots, e_n\}$ be the arriving stream where each event carries immutable `event_ts` (clearing timestamp at source switch) and `ingest_ts` (broker receipt timestamp).
+### 3.1 Bounded out-of-orderness watermark
 
-At stream position $i$, the monotonic high-water mark $M_i$ and watermark $W_i$ are defined as:
+The engine is a *bounded out-of-orderness* watermark: it keeps one global maximum of the event times it has accepted and defines the watermark as a fixed delay behind it. It is evaluated per event, not per micro-batch.
 
-$$M_i = \max_{1 \le k \le i} (\text{event\_ts}_k), \qquad W_i = M_i - 120\text{ seconds}$$
+$$M_i = \max_{k \le i} (\text{event\_ts}_k), \qquad W_i = M_i - 120\ \text{s}$$
 
-Every incoming event that clears the schema gate is classified into one of three deterministic outcomes:
-- **Duplicate Replay (`payment_id` already committed within retention horizon):** Dropped idempotently (`dup_settlements_increment = 0`); telemetry increments `replay_dedup_count`.
-- **On-Time or Bounded Out-of-Order (`event_ts >= W_i`):** Admitted into its **true historical event-time tumbling window** $[t_{\text{start}}, t_{\text{start}} + 60\text{s})$, ensuring a packet delayed by `85s` still settles inside its authentic clearing minute.
-- **Late Straggler Beyond Watermark (`event_ts < W_i`):** Closed regulatory windows are never silently mutated; the event is routed intact to `bronze.dlq_quarantine` with `quarantine_reason = 'LATE_BEYOND_WATERMARK'` for T+1 reconciliation adjustment.
+For each event that passed the contract gate, `WatermarkEngine.process_event` decides in this order:
 
-### 3.2 Six-Currency Integer Minor-Unit Conservation
-Monetary fields (`amount_minor`, `fee_minor`, `net_settlement_minor`) are stored strictly as 64-bit integers in ISO-4217 minor units (`USD` cents, `EUR` cents, `GBP` pence, `SGD` cents, `AED` fils, `INR` paise). For every currency $c \in \{\text{USD, EUR, GBP, SGD, AED, INR}\}$, the platform enforces an exact post-batch conservation invariant:
+1. **Dedup by `payment_id`.** If the id is in the ledger and the SHA-256 fingerprint of the sanitized payload matches, the event is a `DUPLICATE_REPLAY` (dropped, counted). If the payload differs it is a `DUPLICATE_CONFLICT` and goes to its own DLQ bucket, never silently dropped. A second index of ids already committed to Silver survives ledger eviction, so a replay (or a changed re-send) beyond the horizon is still caught.
+2. **Reference-clock ceiling and watermark-jump guard.** An event ahead of the reference clock plus 60 s is quarantined (`EVENT_TS_AHEAD_OF_CLOCK`) and can never move the watermark. Then an event more than 3,600 s ahead of the current maximum is held as a `WATERMARK_OUTLIER` (own DLQ bucket); automatic resync after repeated far-ahead events exists but is opt-in (`outlier_resync_after`, off by default). The clock ceiling is what stops a forged far-future timestamp; the jump guard covers leaps that stay inside the clock, for example when the data lags the clock by hours.
+3. **Advance** `M` and `W`, seal windows whose end is at or before `W`, and evict dedup and window state that is older than the horizon.
+4. **Late check.** `event_ts < W` (more than 120 s behind the maximum) is a late event, routed intact (PAN-redacted) to the late DLQ as `LATE_BEYOND_WATERMARK`, or as `REPLAY_OR_LATE_BEYOND_HORIZON` when it is older than the dedup horizon (it may already be in Silver, so a re-drive must dedupe against Silver). A lateness of exactly 120 s is still admitted.
+5. **Accept.** The event enters its true event-time 1-minute tumbling window and the 5-minute sliding windows (1-minute slide), keyed by `(card_token, merchant_id, currency)`, and its row goes to Silver.
 
-$$\sum_{e \in \text{UniqueValidIngress}(c)} \text{amount\_minor}(e) \;=\; \sum_{s \in \text{SilverCleared}(c)} \text{amount\_minor}(s) \;+\; \sum_{q \in \text{DLQLateStragglers}(c)} \text{amount\_minor}(q)$$
+Window buckets are held in engine memory; sealed windows carry a state digest so `verify_closed_windows_immutable()` can prove they never changed (`S-05`). The persisted 1-minute velocity table `fct_fraud_velocity_1m` is computed by the Gold SQL from Silver, not exported from the engine.
 
-Any discrepancy (`cent_drift != 0`) fails both the pipeline health gate and CI (`S-08`).
+**Edge plausibility.** Before the engine, the contract bounds `event_ts` to 2000-01-01..2100-01-01 and, against the processing clock (wall clock unless one is injected; never a record or event field), to at most 60 s in the future and 24 h in the past (`EVENT_TS_OUT_OF_RANGE`, `EVENT_TS_IMPLAUSIBLE`). `ContractGate(backfill_max_age_sec=...)` relaxes only the age bound for replaying old data; the future bound always applies. The engine's clock ceiling is the second layer and the jump guard the third (`S-13` exercises the edge bound, the ceiling and the jump guard separately, and shows the jump guard matters by running without it).
 
----
+**Delivery semantics.** The log is at-least-once (replays are injected). The pipeline gives *idempotent processing*, not end-to-end exactly-once:
+- Dedup state is bounded: ledger entries and closed windows are evicted once they are more than `watermark delay + 3,600 s` behind the newest event time. A replay older than that horizon is necessarily behind the watermark, so it is quarantined as late rather than re-accepted. This bound covers the streaming ledger and windows; the committed-id index (about 174 bytes per Silver row) and the in-memory DLQ lists grow with the run.
+- Every Silver commit records a run id and batch index in the snapshot summary in the same metadata write as the data. A restarted run replays the deterministic stream to rebuild engine state (an O(n) replay of an in-memory broker) and skips batches that already committed (`S-14`).
+- There is no durable broker and no cross-process lock.
 
-## 4. Open Lakehouse Storage Plane (Apache Iceberg v2)
+### 3.2 Six-currency integer conservation
 
-Raw object stores lack atomic multi-file commits, schema column IDs, and snapshot isolation. Zone 4 models and enforces **Apache Iceberg Format v2** semantics across Bronze and Silver tables:
+Amounts are integer minor units (`amount_minor`, capped at `10^10`). For every currency `c` in `{AED, EUR, GBP, INR, SGD, USD}` the reconciliation requires:
 
-- **Zero-Rewrite Schema Evolution (`Snap 1 -> Snap 2`):** Each column is tracked by an immutable integer `field_id` rather than positional index or column name alone. When `payment_event.v2.json` introduces optional `fx_quote_id` (`field_id=14`) and `regulatory_corridor` (`field_id=15`), new manifests write v2 files while historical v1 Parquet files remain untouched and return `NULL` for new fields.
-- **Optimistic Concurrency & Time-Travel (`VERSION AS OF`):** Streaming micro-batch appends, `MERGE INTO` deduplication commits, and background compactions publish immutable metadata snapshots (`snap_1`, `snap_2`, `snap_3`). Regulatory auditors can query `FOR SYSTEM_TIME AS OF` / `VERSION AS OF snap_1` at any time to reproduce exact pre-compaction, pre-evolution state.
-- **Bin-Pack Small-File Compaction (`lakectl compact`):** Micro-batch streaming naturally creates high file counts. Compaction rewrites fragmented data files within a partition (`days(event_ts)`) into consolidated target files (`128 MB` production target) under a `replace` snapshot operation—reducing file-open overhead by `>75%` while asserting `0` row-count or monetary checksum change.
+$$\sum \text{bronze}(c) = \sum \text{silver}(c) + \sum \text{replay}(c) + \sum \text{late DLQ}(c) + \sum \text{contract DLQ}(c) + \sum \text{conflict}(c) + \sum \text{outlier}(c)$$
 
----
-
-## 5. Bitemporal Regulatory Marts & Multi-Cloud SQL Parity
-
-Downstream analytics and regulatory fee audits live in `dbt/` (`staging` -> `intermediate` -> `snapshots` -> `marts`). Merchant risk profiles evolve intraday (`LOW` at `180 bps` -> `HIGH_RISK` at `295 bps`). Instead of overwriting `dim_merchant`, `snapshots/scd2_dim_merchant.sql` maintains half-open validity intervals `[valid_from, valid_to)`.
-
-`marts/fct_merchant_settlement_pit.sql` performs a **bitemporal as-of join** binding every cleared payment's `event_ts` to the exact merchant version active at clearing milliseconds:
-- Settlement at `2026-12-28T01:30:00Z` matches `[00:00Z, 03:00Z)` -> **`LOW` (`180 bps`)**.
-- Merchant risk review upgrades merchant at `2026-12-28T03:00:00Z`.
-- Settlement at `2026-12-28T04:15:00Z` matches `[03:00Z, NULL)` -> **`HIGH_RISK` (`295 bps`)**.
-
-To prevent warehouse lock-in, `lakectl transpile --dialect all` parses every `dbt` SQL model into a `sqlglot` AST and compiles dialect-native DDL/DML for **Snowflake**, **Databricks SparkSQL**, and **Google BigQuery**, verifying AST structural equivalence and type fidelity (`TIMESTAMP_NTZ` / `TIMESTAMP`, `BIGINT` / `INT64`, `TRY_CAST` / `SAFE_CAST`).
+and that Silver `CLEARED` notional equals the Gold `fct_clearing_settlements` notional, with zero duplicate `payment_id` rows in Gold. ("Bronze" is the raw synthetic event list; only positive integer amounts are counted.) Reconciliation also **fails if more than 5% of events land in the late DLQ**: a poisoned watermark conserves cents while stranding legitimate events, so conservation alone is blind to it.
 
 ---
 
-## 6. Chaos Evaluation Gate (`S-01`..`S-12`) & Multi-Cloud Deployment
+## 4. Silver Storage Plane (Iceberg-style over PyArrow Parquet)
 
-Every pull request runs `lakectl eval` across 12 deterministic fault-injection scenarios before code can merge:
+`IcebergTable` implements an Iceberg-style table in Python. It borrows the metadata vocabulary (`format-version: 2`, snapshots, `schemas`, `snapshot-log`, column ids) but it is not Apache Iceberg: there is no catalog, the partition spec is empty, and there are no delete files.
 
-| Scenario Range | Subsystem Exercised | Verified Invariant |
+- **Additive schema evolution.** Schema 0 has nine columns (ids 1-9). Before the first schema-v2 batch the table adds `sca_3ds_status` (id 10) and `device_risk_score` (id 11) as schema 1: a metadata-only change, no Parquet rewrite. Older files read back as `NULL` for the new columns. Reads align columns by **name**; renames are not supported.
+- **Snapshots and time travel.** Each micro-batch commits one `append` snapshot (6 for 5,000 events, with 3 on schema 0 and 3 on schema 1). `read_snapshot(snapshot_id)` or `lakectl time-travel --snapshot-id <id>` reads the table as of that snapshot using that snapshot's schema (`S-08`). Snapshot ids are `timestamp_ms * 1000 + sequence`, so they are run-specific.
+- **Commits.** Data files and the per-snapshot manifest JSON are written first; the new `vN.metadata.json` is written to a temp file, fsynced and hard-linked into place, which is the compare-and-swap (`CommitConflictError` if another writer got there first). The `version-hint.text` is replaced atomically last and repaired on open (the highest valid metadata file wins; a truncated head file is moved aside as an aborted commit). Each metadata file carries the hash of the previous one, and each manifest and Parquet data file has a SHA-256 verified on read (`IntegrityError` family). If the hint records a version newer than any valid metadata file (the newest file corrupted or deleted) the open fails with `RollbackDetectedError` and the CLI offers `--accept-rollback`; the loss is undetectable if the hint is removed as well. Nothing is signed, so an attacker who can rewrite the whole warehouse consistently is not stopped. Table names are allow-listed.
+- **Compaction.** `lakectl compact` rewrites all active files into the target number of files (default 1) as a `replace` snapshot and asserts that row count and the minor-unit sum are unchanged. For 5,000 events: `6 -> 1` files, 4,600 rows. Earlier snapshots stay readable (`S-09`).
+- **Not implemented:** snapshot expiry and orphan-file cleanup, merge-on-read, partitioning (specs are empty), a catalog, and any proof that concurrent readers never see a partial write.
+
+---
+
+## 5. Valid-time SCD2 Marts & Multi-Dialect SQL
+
+The marts are five DuckDB models embedded in `src/lakectl/marts.py` and built over the Silver snapshot plus reference data: `dim_merchant_scd2`, `int_payments_pit_enriched`, `fct_clearing_settlements`, `fct_fraud_velocity_1m`, `mart_psd3_liquidity_exposure`. For the standard run they hold 52, 4,600, 3,613, 4,600 and 306 rows.
+
+The merchant dimension is **valid-time SCD Type 2**: each change-log row becomes a half-open interval `[valid_from, valid_to)`, with `valid_to` from `LEAD(effective_ts)` per merchant. There is no recorded-at (system-time) axis, so this is not bitemporal.
+
+`int_payments_pit_enriched` joins each Silver payment to the merchant version valid at its `event_ts` (and to the FX rate valid on its date) with a **left join**; a payment with no merchant version is kept and flagged `attribution_status = 'UNATTRIBUTED'`. In the synthetic data, 12 merchants (`M-001`..`M-012`) move from `LOW`/180 bps to `HIGH_RISK`/295 bps at `2026-06-01T03:00:00Z`:
+- A pinned `M-001` settlement at `2026-06-01T01:30:00Z` matches `[2026-01-01, 2026-06-01T03:00Z)` -> `LOW`, 180 bps.
+- A pinned `M-001` settlement at `2026-06-01T04:15:00Z` matches `[2026-06-01T03:00Z, NULL)` -> `HIGH_RISK`, 295 bps (`S-10`).
+
+Money math is integer half-up: fee `= (amount_minor * mdr_bps + 5000) // 10000`; FX uses integer micro-rates, `(amount_minor * rate_micros + 500000) // 1000000`, into `amount_usd_minor` and `amount_eur_minor`.
+
+`lakectl transpile` takes those same five DuckDB models, transpiles them with `sqlglot` to **Snowflake**, **Databricks** and **BigQuery**, and re-parses the output in the target dialect (`ast_valid`). That proves the SQL parses; it does not execute it on any warehouse or prove equal results. (The CLI accepts `--dialect all`.)
+
+The models under `dbt/` are a separate, **non-executed** implementation that has diverged from these marts (different source tables, float division, `INNER JOIN` on FX, FX matched on currency only). Parity between the dbt SQL and the tested DuckDB marts is not claimed.
+
+---
+
+## 6. Chaos Evaluation Gate (`S-01`..`S-14`)
+
+`lakectl eval` runs 14 deterministic scenarios. It is wired into the GitHub Actions workflow (`.github/workflows/ci.yml`) together with `pytest`.
+
+| Scenario | Subsystem exercised | Verified invariant |
 |---|---|---|
-| **`S-01` – `S-04`** | Ingress Contract Registry & PCI Tokenizer | `v1 -> v2` additive evolution passes; breaking field removal blocked; malformed JSON quarantined; **`0` raw Luhn PANs** in storage or logs |
-| **`S-05` – `S-08`** | `120s` Watermark Engine & Conservation Gate | `5%` replay yields **`0` duplicate settlements**; `<=120s` jitter lands in true event-time window; `>120s` stragglers route to DLQ; **`0` cent drift** across 6 currencies |
-| **`S-09` – `S-12`** | Iceberg v2 Snapshots, `dbt` SCD2 & `sqlglot` | Time-travel to `snap_1` preserved across `v2` evolution & bin-pack compaction (`>75%` fewer files); PIT SCD2 fees exact to `0` bps; **`3/3` warehouse dialects** compile cleanly |
+| **`S-01`, `S-02`** | Contract registry | `v1 -> v2` additive evolution passes; the `v3` fixture (rename `amount_minor` -> `amount_cents`, drop `corridor`) is rejected with explicit violations |
+| **`S-03`** | Contract gate and DLQ | Poison pills (amount 0, empty merchant id, bad status, too-short PAN) are all quarantined, 50 of 50, with no crash |
+| **`S-04`, `S-05`** | Watermark engine | Events 65-110 s behind the maximum land in their true window (400/400); events more than 120 s late go to the late DLQ (100) and sealed windows never change |
+| **`S-06`** | Dedup ledger | 250 replays are suppressed and Silver has 0 duplicate `payment_id`s |
+| **`S-07`** | PII | No PAN found by a heuristic scan of 17 sinks (broker, four DLQs, Silver, five Gold tables, telemetry, run manifest, Iceberg-style metadata, quarantine files) plus file and directory names; files that cannot be scanned (archives) fail the scenario; all tokens are `tok_<32 hex>` |
+| **`S-08`, `S-09`** | Silver snapshots | Time travel restores the exact pre-evolution rows and columns; compaction `6 -> 1` with 0 row or minor-unit change and a `replace` snapshot |
+| **`S-10`, `S-11`** | Gold marts | Point-in-time SCD2 attribution is exact for the pinned payments and 0 evolving-merchant rows are misattributed; 0 cent drift across 6 currencies |
+| **`S-12`** | `sqlglot` | `3/3` dialects transpile and re-parse |
+| **`S-13`** | Adversarial timestamps | A forged far-future event cannot strand legitimate events: the edge bound, the engine's clock ceiling, and (with data lagging the clock) the jump guard each hold on their own, and removing the jump guard strands events |
+| **`S-14`** | Crash and restart | A simulated crash between the Silver commit and the offset commit, then restart, leaves 0 duplicate rows |
 
-### Production Cloud Mapping (`infra/terraform/`)
-| Architectural Layer | Local Reference (`lakectl`) | AWS Production Stack (`infra/terraform/aws`) | Databricks Lakehouse Stack (`infra/terraform/databricks`) |
+---
+
+## 7. Target Design (not implemented): Production Cloud Mapping
+
+Nothing in this section runs in the repository. The Terraform under `infra/terraform/` provisions a subset (see `docs/LLD.md` section 6) and is only validated in CI, never applied. The table shows how each local part would map to managed services.
+
+| Layer | Local reference (`lakectl`) | AWS (conceptually similar) | Databricks (conceptually similar) |
 |---|---|---|---|
-| **Streaming Broker & Registry** | Redpanda / in-memory replay log + JSON/Avro Contract Gate | **Amazon MSK** (TLS + IAM auth) + **AWS Glue Schema Registry** (`BACKWARD`) | **Kafka / Confluent** or **MSK** + Schema Registry enforced at Bronze ingress |
-| **Stream Compute & Watermarks** | `WatermarkEngine` (`120s`) + `adapters/pyspark_streaming.py` | **Amazon EMR Serverless** / **Managed Flink** (`PySpark` Structured Streaming) | **Delta Live Tables (DLT)** / **Structured Streaming** (`withWatermark("120 seconds")`) |
-| **ACID Open Table Format** | Apache Iceberg v2 metadata, manifests & compaction engine | **Apache Iceberg v2 on Amazon S3** (`SSE-KMS`) registered in **AWS Glue Data Catalog** | **Unity Catalog Managed Iceberg / Delta UniForm** with **Liquid Clustering** + Predictive Optimization |
-| **Serving & Governance** | `dbt` SCD2 + `sqlglot` (`snowflake`, `databricks`, `bigquery`) | **Amazon Athena v3** / **Snowflake on AWS** + **AWS Lake Formation** column tags | **Databricks SQL Serverless** + **Unity Catalog** row filters, column masks & system lineage |
+| Broker and schemas | In-memory log + YAML contract gate | Amazon MSK (the Terraform uses MSK Serverless with IAM auth) + Glue Schema Registry | Kafka / Confluent source + schema registry |
+| Stream compute and watermarks | `WatermarkEngine` (120 s bounded out-of-orderness); `adapters/spark_streaming.py` test double | EMR Serverless Spark or Managed Service for Apache Flink | Structured Streaming (`withWatermark`) / DLT |
+| Table format | Iceberg-style layout over Parquet | Iceberg on S3 registered in the Glue Data Catalog (the Terraform's two Glue tables are Hive-serde definitions with Iceberg-style parameters and no `open_table_format_input`, so they are not real Iceberg registrations) | Unity Catalog managed tables (the Terraform defines a Delta table with Liquid Clustering) |
+| Serving and governance | DuckDB marts + `sqlglot` transpile | Athena v3 + IAM roles (in the Terraform) | Databricks SQL + Unity Catalog row filters and column masks (in the Terraform) |
+
+A Google Cloud mapping (Pub/Sub, Dataflow, BigQuery, BigLake) is in `docs/TOPICS.md`; it is a design aid, not a deployment.

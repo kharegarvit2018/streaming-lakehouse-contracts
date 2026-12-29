@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -145,7 +146,7 @@ def test_contract_gate_validation_and_dlq_routing(
     sample_valid_event: dict[str, Any],
 ) -> None:
     v2 = contracts_map["payment_event.v2"]
-    gate = ContractGate()
+    gate = ContractGate(clock=lambda: datetime(2026, 6, 1, 1, 15, 30, tzinfo=timezone.utc))
 
     # Valid v2 event with int risk score coerced to float and naive timestamp normalized
     valid_v2 = {
@@ -207,18 +208,18 @@ def test_contract_gate_validation_and_dlq_routing(
 
 
 def test_pii_tokenization_subnet_masking_and_pan_scanner(sample_valid_event: dict[str, Any]) -> None:
-    tok_a = tokenize_pan("4000-0012-3456-7890")
-    tok_b = tokenize_pan("4000001234567890")
+    tok_a = tokenize_pan("4000-0012-3456-7899")
+    tok_b = tokenize_pan("4000001234567899")
     assert tok_a == tok_b
     assert is_valid_card_token(tok_a) is True
-    assert is_valid_card_token("4000001234567890") is False
+    assert is_valid_card_token("4000001234567899") is False
 
     with pytest.raises(ValueError):
         tokenize_pan(12345)  # type: ignore[arg-type]
     with pytest.raises(ValueError):
         tokenize_pan("   ")
     with pytest.raises(ValueError):
-        tokenize_pan("4000001234567890", salt="")
+        tokenize_pan("4000001234567899", key="")
 
     assert mask_ipv4_subnet("10.24.88.199") == "10.24.88.0/24"
     assert mask_ipv4_subnet(None) is None
@@ -239,5 +240,5 @@ def test_pii_tokenization_subnet_masking_and_pan_scanner(sample_valid_event: dic
 
     assert scan_for_raw_pan([sanitized]) == []
     assert len(scan_for_raw_pan([sample_valid_event])) == 1
-    assert len(scan_for_raw_pan([("P1", "leaked 4000001234567890 here")])) == 1
-    assert len(scan_for_raw_pan(["raw 4000001234567890"])) == 1
+    assert len(scan_for_raw_pan([("P1", "leaked 4000001234567899 here")])) == 1
+    assert len(scan_for_raw_pan(["raw 4000001234567899"])) == 1

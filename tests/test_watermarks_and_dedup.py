@@ -45,11 +45,16 @@ def test_local_partitioned_broker_routing_commit_and_replay(
     group = "cg-test"
 
     events = [
-        {**sample_valid_event, "payment_id": f"P-{idx}", "card_pan": f"40000012345678{idx:02d}"}
+        {
+            **{k: v for k, v in sample_valid_event.items() if k not in ("card_pan", "client_ip")},
+            "payment_id": f"P-{idx}",
+            "merchant_id": f"M-{idx:03d}",
+            "card_token": "tok_" + "0" * 32,
+        }
         for idx in range(8)
     ]
-    # Include fallback key path when card_pan is empty
-    events.append({**sample_valid_event, "payment_id": "P-NO-PAN", "card_pan": ""})
+    # Include fallback key path when merchant_id is missing
+    events.append({"payment_id": "P-NO-MERCHANT", "card_token": "tok_" + "0" * 32})
 
     published = broker.publish_batch(topic, events)
     assert len(published) == 9
@@ -246,4 +251,5 @@ def test_spark_structured_streaming_adapter_without_jvm() -> None:
     assert silver_ops["withWatermark"] == ("event_ts", "2 minutes")
     assert silver_ops["dropDuplicates"] == ("payment_id", "event_ts")
     assert "card_pan" in silver_ops["drop"]
-    assert "amount_minor >= 1" in plan.contract_predicate
+    assert "amount_minor BETWEEN 1 AND" in plan.contract_predicate
+    assert "REDACTED_PAN" in dict(plan.dlq_query["ops"])["selectExpr"][2]

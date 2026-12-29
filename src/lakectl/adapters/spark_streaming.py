@@ -1,4 +1,8 @@
-"""PySpark Structured Streaming builder with lazy pyspark import / injectable Spark facade."""
+"""PySpark Structured Streaming builder with lazy pyspark import / injectable Spark facade.
+
+Test double only: it builds the query plan against a fake session. It is not behaviour-equivalent to the Python
+engine (no Luhn / event-time plausibility / payload-conflict logic, and the token is SHA-256(key||pan), not HMAC).
+"""
 
 from __future__ import annotations
 
@@ -6,13 +10,13 @@ import importlib
 from dataclasses import dataclass
 from typing import Any
 
-from lakectl.contracts import SUPPORTED_CURRENCIES
-from lakectl.pii import DEFAULT_PII_SALT
+from lakectl.contracts import MAX_AMOUNT_MINOR, SUPPORTED_CURRENCIES
+from lakectl.pii import TOKEN_HEX_CHARS, resolve_pan_key
 
 
 @dataclass(frozen=True)
 class SparkStreamingConfig:
-    """Configuration for the PySpark Structured Streaming -> Apache Iceberg v2 topology."""
+    """Configuration for the PySpark Structured Streaming -> Iceberg-style table topology."""
 
     kafka_bootstrap_servers: str = "localhost:9092"
     subscribe_topic: str = "aegispay.payments.v1"
@@ -26,7 +30,7 @@ class SparkStreamingConfig:
     velocity_table: str = "lakehouse.gold.fct_fraud_velocity_5m"
     checkpoint_root: str = "/mnt/checkpoints/aegispay"
     trigger_processing_time: str = "30 seconds"
-    pii_salt: str = DEFAULT_PII_SALT
+    pii_key: str | None = None  # None -> $LAKECTL_PAN_KEY, else an ephemeral demo key
 
 
 @dataclass(frozen=True)
@@ -104,7 +108,7 @@ def build_contract_predicate() -> str:
         "AND event_ts IS NOT NULL "
         "AND merchant_id IS NOT NULL AND TRIM(merchant_id) <> '' "
         "AND card_pan IS NOT NULL AND LENGTH(TRIM(card_pan)) BETWEEN 12 AND 19 "
-        "AND amount_minor >= 1 "
+        f"AND amount_minor BETWEEN 1 AND {MAX_AMOUNT_MINOR} "
         f"AND currency IN ({ccy_list}) "
         "AND corridor IS NOT NULL AND TRIM(corridor) <> '' "
         "AND status IN ('AUTHORIZED', 'CLEARED')"
@@ -140,13 +144,14 @@ def build_streaming_pipeline(
     dlq_df = parsed_df.filter(f"NOT ({contract_sql})").selectExpr(
         "payment_id",
         "'CONTRACT_BREACH' AS error_code",
-        "raw_json AS raw_payload",
+        "regexp_replace(raw_json, '[0-9]{12,19}', '[REDACTED_PAN]') AS raw_payload",
         "CURRENT_TIMESTAMP() AS quarantined_at",
     )
 
+    pii_key, _ = resolve_pan_key(cfg.pii_key)
     token_expr = fn.concat(
         fn.lit("tok_"),
-        fn.substring(fn.sha2(fn.concat(fn.lit(cfg.pii_salt), fn.col("card_pan")), 256), 1, 16),
+        fn.substring(fn.sha2(fn.concat(fn.lit(pii_key), fn.col("card_pan")), 256), 1, TOKEN_HEX_CHARS),
     )
 
     sanitized_df = (
